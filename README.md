@@ -10,7 +10,7 @@ Can pretrained 2D vision models help 3D neural networks learn with fewer labeled
 
 This project investigates transferring visual representations from a frozen DINOv2-S teacher into a lightweight Dynamic Graph CNN (DGCNN) student for indoor 3D semantic segmentation.
 
-Inspired by *[DINO in the Room](https://arxiv.org/abs/2503.18944)*, we aim to reproduce a simplified 2D-to-3D feature-distillation pipeline and investigate its effectiveness under limited 3D supervision.
+Inspired by *[DINO in the Room](https://arxiv.org/abs/2503.18944)*, we aim to reproduce a simplified 2D-to-3D distillation pipeline using a lightweight DGCNN student and investigate its effectiveness under limited 3D supervision.
 
 ## Methodology
 
@@ -72,12 +72,26 @@ A central goal is to understand and visually inspect the learning process:
 
 | Member | Primary responsibility |
 |---|---|
-| Meltem Sahin Ozkoc | DGCNN implementation and 3D visualizations |
-| Wooseok (Nick) Kim | Dataset preprocessing and 2D–3D correspondence |
-| Minki Kim | DINOv2 features and distillation |
-| Sriram Srini | Training pipeline and evaluation |
+| Meltem Sahin Ozkoc (`msahinoz`) | DGCNN/EdgeConv implementation, intermediate feature extraction, and 3D visual debugging |
+| Wooseok (Nick) Kim (`wooseokk`) | S3DIS preprocessing, dataset management, and 2D–3D correspondence |
+| Minki Kim (`minkik`) | DINOv2 teacher, feature distillation, and distilled-model training |
+| Sriram Srini (`srirams2`) | Common training infrastructure, scratch baselines, and quantitative evaluation |
 
 All responsibilities are preliminary and may evolve during implementation.
+
+## Milestones
+
+| Deadline | Deliverable |
+|---|---|
+| Sep 28 | Project proposal |
+| Oct 7 (internal) | Supervised DGCNN sanity check and verified 2D–3D correspondence on one room |
+| Oct 16 (internal) | Initial integrated baseline and distillation prototype |
+| Oct 23 | Midterm report with baseline results and preliminary distillation progress |
+| Nov 6 (internal) | Main training runs and preliminary model comparison |
+| Nov 20 (internal) | Complete core experiments, visualizations, and error analysis |
+| Dec 4, 6 PM ET | Five-minute video presentation |
+| Dec 5–6 | Peer-review weekend |
+| Dec 9 | Final report |
 
 ## References
 
@@ -85,7 +99,3 @@ All responsibilities are preliminary and may evolve during implementation.
 2. Oquab et al. (2024). [DINOv2: Learning Robust Visual Features without Supervision](https://arxiv.org/abs/2304.07193).
 3. Knaebel et al. (2026). [DINO in the Room](https://arxiv.org/abs/2503.18944).
 4. Armeni et al. (2017). [Joint 2D-3D-Semantic Data for Indoor Scene Understanding](https://arxiv.org/abs/1702.01105).
-
-## Status
-
-Project proposal stage. Implementation and experimental results will be added as development progresses.
