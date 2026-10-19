@@ -5,6 +5,20 @@
 
 ---
 
+### Proposed direction for Wednesday, October 21 (discussion draft)
+
+**Keep the original plan as the minimum deliverable.** Meltem proposes testing *view-consistent teacher selection* in the DINOv2-to-DGCNN pipeline: choose a valid RGB view whose DINOv2 feature agrees most with the other views of the same 3D point. Compare to random-view selection and mean pooling. The hypothesis and publication potential remain unproven; agreement is a proxy for reliability, not ground-truth correctness.
+
+**Before the meeting (async):** Each member shares a branch or concise idea, current local progress/pushes, blockers (especially registered data/correspondence and compute), and realistic availability. Use the meeting to choose one scope and confirm ownership.
+
+**Midterm first (Fri, Oct 23):** Prioritize a real DGCNN training/evaluation baseline, an annotated room visualization, verified image-to-point correspondence, and preliminary DINO extraction/distillation if feasible. Report real results and blockers. No extension results are required by Friday.
+
+**If the team approves the extension after baseline feasibility:** Nick validates per-point multi-view correspondences; Minki builds per-view feature caching and simple target-selection rules; Meltem checks DGCNN integration and visual failure cases; Sriram runs controlled comparisons/metrics. These are *suggested* roles, not new commitments.
+
+**Fallback:** Retain the original scratch-vs-distilled DGCNN experiments at 25% and 100% labeled rooms. Do not expand to VLMs, world models, new 3D backbones, or larger datasets before these work.
+
+---
+
 ### 1. 🔴 Project Proposal
 **September 28, 2026, 11:59 PM ET**
 
@@ -165,7 +179,7 @@ Complete the four required experimental conditions before investing in optional 
 - At least one meaningful failure-case analysis.
 - Sensitivity to labeled-data availability.
 
-**Optional extensions:** Reduced RGB-view availability, DINOv3-S teacher, or additional seeds. Attempt these only after the core experiment is complete.
+**Proposed extension (only if the team approves and baseline runs finish):** Compare random-view, mean-pooled, and consistency-selected DINO targets, starting at 25% labeled rooms under identical train/validation/test splits. Report point/view coverage and failure cases. Reduced-view experiments, extra seeds, and DINOv3-S remain optional after that.
 
 ---
 
