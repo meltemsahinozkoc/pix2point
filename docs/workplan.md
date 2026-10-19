@@ -68,18 +68,6 @@
 
 ---
 
-### 4. 🟡 Wednesday integration and research decision
-**Wednesday, October 21 (team meeting)**
-
-1. Demo the actual DGCNN forward/backward, annotated room and RGB–3D correspondence, DINO features, and training logs available at that point.
-2. Confirm remaining owners, GPU access, and a specific data/feature interface; assign report sections.
-3. Decide whether the **optional** extension merits implementation after the baseline: compare averaged valid-view teacher targets (submitted proposal), random valid-view selection (reference comparator), and feature-consistency-based selection (proposed method).
-4. Freeze the **midterm** scope and explicitly identify any technical gaps. Ask the TA for help if correspondence remains unreliable.
-
-**Exit:** A shared go/no-go decision on the optional extension and a realistic list of Friday evidence, not an expanded project.
-
----
-
 ### 5. 🔴 Midterm implementation, report and submission
 **Thursday, October 22: final integration/draft. Friday, October 23, 11:59 PM ET: Canvas submission.**
 
