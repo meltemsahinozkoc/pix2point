@@ -10,7 +10,7 @@ Can pretrained 2D vision models help 3D neural networks learn with fewer labeled
 
 This project investigates transferring visual representations from a frozen DINOv2-S teacher into a lightweight Dynamic Graph CNN (DGCNN) student for indoor 3D semantic segmentation.
 
-Inspired by *[DINO in the Room](https://arxiv.org/abs/2503.18944)*, we aim to reproduce a simplified 2D-to-3D distillation pipeline using a lightweight DGCNN student and investigate its effectiveness under limited 3D supervision.
+Inspired by *[DINO in the Room](https://arxiv.org/abs/2503.18944)*, our **minimum deliverable** is a simplified 2D-to-3D distillation reproduction using DGCNN, tested under limited 3D supervision. **Proposed extension (for team discussion on Oct 21):** test whether selecting consistent teacher observations across registered RGB views improves distillation compared with random-view selection.
 
 ## Methodology
 
@@ -56,7 +56,16 @@ Our primary comparison is between:
 
 **Additional analysis:** Per-class IoU, feature visualizations, segmentation errors and training cost.
 
-If time permits, we will investigate the effect of reducing the number of RGB views available during distillation.
+### Proposed extension (not yet adopted)
+
+**Question:** When several RGB images observe one 3D point, can a consistency-selected DINOv2 feature provide a better training target than a randomly selected view?
+
+- Keep the same registered S3DIS data, frozen DINOv2-S teacher, DGCNN student, and masked cosine distillation loss.
+- For points with at least three valid views, select the view whose teacher feature has the highest average cosine agreement with the other views; retain a deterministic fallback for one or two views and mask points with no valid view.
+- After the baseline works, compare **random view**, **mean-pooled features**, and **consistency-selected view** at **25% labeled rooms**, holding labeled splits and training protocol fixed.
+- Report Area-5 mIoU, per-class IoU, visibility/coverage, and failure cases. Reduced-view robustness and 100%-label extension are optional.
+
+This is a **hypothesis to test, not a claimed novel principle or guaranteed improvement**. If time or correspondence quality prevents these ablations, submit the original reproduction and label-efficiency experiments.
 
 ## Visualization
 
