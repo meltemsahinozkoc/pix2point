@@ -1,185 +1,142 @@
-### Deadline legend
+# Group 48 | Project work plan (reset October 19, 2026)
 
-- 🔴 **COURSE DEADLINE:** Official submission or required course activity.
-- 🟡 **INTERNAL CHECKPOINT:** Proposed team milestone. Complete the specified work before the next official deadline.
+### Status and deadline legend
 
----
+- 🔴 **COURSE DEADLINE:** Required course submission.
+- 🟡 **INTERNAL TARGET:** Proposed checkpoint, subject to team confirmation.
+- 📌 **HISTORICAL:** Completed submission; not a future implementation deadline.
 
-### Proposed direction for Wednesday, October 21 (discussion draft)
+**October 19 reset:** The earlier October 2, 7, and 16 internal implementation checkpoints were **not verified as completed** in the shared GitHub repository. Do not treat them as delivered. Ask each member about local work first, then agree on realistic remaining tasks. This plan replaces those dates rather than backdating achievements.
 
-**Keep the original plan as the minimum deliverable.** Meltem proposes testing *view-consistent teacher selection* in the DINOv2-to-DGCNN pipeline: choose a valid RGB view whose DINOv2 feature agrees most with the other views of the same 3D point. Compare to random-view selection and mean pooling. The hypothesis and publication potential remain unproven; agreement is a proxy for reliability, not ground-truth correctness.
+**Research scope:** The submitted September 28 proposal is the minimum commitment: supervised DGCNN, frozen DINOv2-S feature targets averaged across valid registered RGB views, masked cosine-alignment pretraining, segmentation fine-tuning, and 25%/100% labeled-room comparisons on Stanford 2D-3D-S/S3DIS. A possible **view-consistent teacher-selection** experiment is a *separate proposal for October 21 discussion*, not yet a team decision. No extension results are needed at midterm.
 
-**Before the meeting (async):** Each member shares a branch or concise idea, current local progress/pushes, blockers (especially registered data/correspondence and compute), and realistic availability. Use the meeting to choose one scope and confirm ownership.
-
-**Midterm first (Fri, Oct 23):** Prioritize a real DGCNN training/evaluation baseline, an annotated room visualization, verified image-to-point correspondence, and preliminary DINO extraction/distillation if feasible. Report real results and blockers. No extension results are required by Friday.
-
-**If the team approves the extension after baseline feasibility:** Nick validates per-point multi-view correspondences; Minki builds per-view feature caching and simple target-selection rules; Meltem checks DGCNN integration and visual failure cases; Sriram runs controlled comparisons/metrics. These are *suggested* roles, not new commitments.
-
-**Fallback:** Retain the original scratch-vs-distilled DGCNN experiments at 25% and 100% labeled rooms. Do not expand to VLMs, world models, new 3D backbones, or larger datasets before these work.
+**Shared experiment controls:** Train on S3DIS Areas 1–4 and 6, hold Area 5 out for testing, reserve validation rooms from the training areas, never use validation/test scenes in teacher pretraining, reuse labeled subsets and the unlabeled pretraining pool, and select checkpoints on validation data. Primary metric: Area-5 mIoU; secondary: per-class IoU, overall accuracy, training cost, and feature/error visualizations.
 
 ---
 
-### 1. 🔴 Project Proposal
-**September 28, 2026, 11:59 PM ET**
+### 1. 📌 Project Proposal (submitted)
+**September 28, 2026**
 
-| Member | Contributions |
-|---|---|
-| All | Initial brainstorming, literature exploration, research direction, methodology discussions, and collaborative review. |
-| Meltem | Co-developed the annotated outline with Nick and wrote the initial LaTeX proposal draft. |
-| Nick | Co-developed the annotated outline with Meltem, including methodology and experimental scope. |
-| Minki | Contributed to ideation, technical discussions, literature review, and methodology refinement. |
-| Sriram | Contributed to ideation, technical discussions, literature review, and experimental planning. |
-| All | Collaboratively reviewed and edited the proposal in Overleaf before submission. |
+- Proposal: *Pixels to Points: Distilling 2D Visual Features into a Lightweight 3D Scene Model*.
+- The PDF names all four authors and records the **planned** technical responsibilities below. Authorship and planned work do not establish which code or writing each individual has already completed.
+- Original proposal: train a 13-class DGCNN baseline, implement averaged-view DINOv2-S feature distillation (384-dimensional teacher features), and compare 25%/100% labeled-room regimes.
+- Original contingency: if registered RGB–3D correspondence is infeasible, complete a supervised DGCNN reproduction with static-versus-dynamic neighborhood comparison.
 
-**Deliverable:** Submit the project proposal through Canvas.
+**Proposed role distribution from the submitted proposal (confirm on Oct 21):**
 
----
-
-### 2. 🟡 Initial Setup and Interface Agreement
-**October 2, 2026**
-
-Each member should begin independently using synthetic data or small samples. No one should need to wait for another member's completed implementation.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Study DGCNN and EdgeConv. Implement an initial encoder with accessible intermediate features. Create a point-cloud visualization notebook using synthetic or sample data. |
-| Nick | Investigate S3DIS modalities, inspect camera metadata, load one annotated room, and propose training/validation splits and a consistent point-indexing convention. |
-| Minki | Load DINOv2-S, extract patch-level features from sample RGB images, and document preprocessing, output shapes, patch resolution, and GPU requirements. |
-| Sriram | Set up the PyTorch trainer, configuration system, logging, checkpointing, and reproducibility settings. Implement and unit-test segmentation metrics. |
-
-**Team agreement:** Freeze the initial interfaces for point-cloud inputs, encoder outputs, teacher targets, validity masks, and training configurations.
-
-**Exit criteria:** All four components run independently, their interfaces are documented, and every member has committed initial code.
-
----
-
-### 3. 🟡 Feasibility Checkpoint
-**October 7, 2026**
-
-Our first critical technical checkpoint. Demonstrate that the supervised model and the proposed feature-transfer pipeline are feasible.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Implement and test EdgeConv and the DGCNN forward/backward pass. Visualize k-nearest-neighbor relationships and intermediate features. |
-| Nick | Freeze the training, validation, and test split definitions, including the 25% labeled subset. Demonstrate valid RGB-to-3D correspondence on a small sample, including visibility checks. |
-| Minki | Implement teacher-feature caching, feature aggregation, and masked cosine-alignment loss. Test with synthetic correspondences before integrating real data. |
-| Sriram | Integrate the DGCNN encoder into the training pipeline. Run a supervised training sanity check and verify gradients, loss, checkpointing, and evaluation. |
-
-**Required demonstrations:**
-
-1. An annotated S3DIS room in an interactive viewer.
-2. A working DGCNN forward/backward pass.
-3. A small supervised training run.
-4. Visually verified RGB-to-3D correspondence and projected DINOv2 features on a sample of points.
-
-**Decision:** If correspondence is unreliable, restrict the initial pipeline to one room and seek TA guidance before scaling.
-
----
-
-### 4. 🟡 Integrated Prototype
-**October 16, 2026**
-
-Integrate the independently developed components into a working small-scale pipeline.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Finalize the initial DGCNN encoder, segmentation head, and intermediate-feature interface. Integrate the encoder with the visualization notebook. |
-| Nick | Finalize the initial dataset loader and preprocessing. Produce verified correspondence files, visibility masks, and stable point indices for a manageable training subset. |
-| Minki | Integrate cached DINOv2 features with the DGCNN projection head. Verify gradient flow and complete the first small-scale distillation run. |
-| Sriram | Complete the first reproducible supervised baseline run. Integrate the distillation training mode into the common trainer and establish consistent experiment configurations. |
-
-**Required demonstrations:**
-
-- Initial supervised DGCNN metrics and training curves.
-- Verified teacher features mapped onto a point cloud.
-- Initial distillation loss curve and checkpoint.
-- A working route from pretrained encoder to supervised fine-tuning.
-
-**Go/no-go decision:** If distillation is still infeasible, consult the TA about the static-versus-dynamic DGCNN reproduction fallback before the midterm.
-
----
-
-### 5. 🔴 Midterm Report
-**October 23, 2026, 11:59 PM ET**
-
-🟡 **Internal draft deadline: October 20**
-
-The midterm must demonstrate the implemented baseline, initial results, technical progress, challenges, and a clear completion plan.
-
-| Member | Technical deliverables | Report responsibility |
+| Member | Primary workstream | Concrete near-term handoff |
 |---|---|---|
-| Meltem | Validated DGCNN architecture and initial neighborhood, feature, and segmentation visualizations. | Model architecture, implementation, and visual diagnostics. |
-| Nick | Documented data pipeline, split definitions, correspondence quality, and alignment challenges. | Dataset, preprocessing, and 2D-to-3D correspondence. |
-| Minki | Working teacher-feature extraction and initial distillation implementation, with preliminary results where feasible. | DINOv2 teacher, distillation objective, and feature alignment. |
-| Sriram | Initial quantitative baseline results, training/validation curves, and reproducible experiment configurations. | Experimental setup, baseline reproduction, metrics, and initial results. |
-| All | Review the complete report, interpret the initial findings, and agree on the remaining experiments. | Collaborative editing and final submission. |
+| Meltem | DGCNN/EdgeConv implementation and 3D feature visualization | Minimal per-point forward/backward test and one point-cloud/EdgeConv visualization |
+| Wooseok (Nick) | S3DIS preprocessing and RGB–3D correspondence | One annotated room with coordinates, valid-view mappings, and visibility check |
+| Minki | DINOv2 feature extraction and distillation loss | DINOv2-S patch features, cache format, and a masked cosine-loss unit test |
+| Sriram | Training pipeline and quantitative evaluation | Trainer, repeatable config, loss/metric logging, and small supervised baseline run |
+| All | Experimental analysis and report writing | Brief methods/progress paragraph, results or blockers, and review of midterm draft |
 
-**Minimum evidence:**
-
-- Implemented supervised DGCNN baseline with initial quantitative results.
-- Documented dataset and evaluation protocol.
-- Visual evidence of 2D-to-3D correspondence, if verified.
-- Distillation prototype or clearly documented progress and blockers.
-- Training/validation plots and a concrete plan for the final experiments.
-
-**Submission:** Midterm report through Canvas.
+**These are proposed tasks, not assertions about past work or availability.** Each person may modify/confirm them during the Oct 21 meeting.
 
 ---
 
-### 6. 🟡 Main Training Experiments
-**November 6, 2026**
+### 2. 🟡 Reset and progress audit
+**Monday, October 19**
 
-The goal is to establish reproducible scratch baselines and complete distillation pretraining.
-
-| Member | Tasks and expected deliverables |
+| Owner (proposed) | Action |
 |---|---|
-| Meltem | Validate the integrated DGCNN architecture. Begin comparing intermediate features from scratch and pretrained encoders using a fixed visualization scene. Investigate model-related failures. |
-| Nick | Complete teacher-target preprocessing for the fixed training pool. Audit correspondence quality, validity masks, and feature coverage. Support Minki with alignment issues. |
-| Minki | Complete DINOv2-to-DGCNN pretraining. Save pretrained encoder checkpoints, loss curves, and feature-alignment diagnostics. Begin distilled-model fine-tuning using the common trainer. |
-| Sriram | Complete scratch DGCNN training at both 25% and 100% labeled-room budgets. Validate experiment tracking, model selection, metrics, and computational-cost recording. |
+| All | Share code or local status (including what is not started), obstacles, available hours, and a working branch or short plan |
+| Meltem | Collect status against the submitted proposal, identify shared interfaces, and prepare a minimal DGCNN prototype |
+| Nick | Confirm S3DIS file access and whether usable registered views, calibration/poses, and point IDs are available |
+| Minki | Confirm pretrained teacher availability, feature resolution, runtime, and caching feasibility |
+| Sriram | Confirm training environment, GPU availability, and when an initial baseline can run |
+| All | Resolve expired compute allocation / available GPU before committing to larger runs |
 
-**Experimental controls:**
-
-- Identical DGCNN architecture and point inputs.
-- Identical labeled subsets within each annotation budget.
-- Fixed unlabeled pretraining pool.
-- Consistent supervised training and validation protocol.
-- No validation or test scenes in pretraining.
-
-**Exit criteria:** Both scratch baseline conditions are complete, the pretrained encoder is available, and at least one distilled fine-tuning run is underway.
+**Exit:** A realistic assessment of what can be demonstrated before the midterm. Nothing is marked completed simply because it appears here.
 
 ---
 
-### 7. 🟡 Experimental Completion and Analysis
-**November 20, 2026**
+### 3. 🟡 Independent minimum components
+**Tuesday, October 20**
 
-Complete the four required experimental conditions before investing in optional extensions.
-
-| Member | Tasks and expected deliverables |
+| Member | Minimum artifact to share |
 |---|---|
-| Meltem | Complete comparative visualizations: projected teacher features, scratch/distilled student embeddings, segmentation predictions, and representative errors. Investigate what the features reveal about learned representations. |
-| Nick | Audit correspondence coverage and dataset consistency. Investigate alignment-related failure cases. Prepare a reduced-view dataset variant if an optional ablation is feasible. |
-| Minki | Complete distilled-model fine-tuning at both annotation budgets. Analyze convergence, alignment, and transfer effectiveness. Run one optional teacher/view ablation only if the core experiments are finished. |
-| Sriram | Consolidate results from all four conditions. Produce mIoU and per-class IoU tables, learning curves, training-cost summaries, and quantitative comparisons. |
-| All | Jointly interpret results, identify representative failure cases, and decide whether additional experiments are warranted. |
+| Meltem | DGCNN/EdgeConv forward and backward on a small synthetic or real sample, plus point visualization |
+| Nick | S3DIS loader with one annotated room; verify at least a few image-to-point matches visually if source files support it |
+| Minki | Frozen DINOv2-S output with documented preprocessing/tensor shapes; isolated masked cosine loss and teacher cache prototype |
+| Sriram | Train/evaluate loop with segmentation cross-entropy, metric calculation, logs and checkpoints; first small training run if feasible |
 
-**Required experiment matrix:**
+**Interface agreement (minimal):** Fix point order/XYZ+RGB tensor shape, per-point feature dimensions, valid-view masks, teacher-target shape, label IDs, and config/checkpoint naming. Work independently if another component is blocked.
 
-| Model | 25% labeled rooms | 100% labeled rooms |
+**Exit:** Share actual runnable artifacts or blockers. A local checkpoint is acceptable for review, but push code when feasible.
+
+---
+
+### 4. 🟡 Wednesday integration and research decision
+**Wednesday, October 21 (team meeting)**
+
+1. Demo the actual DGCNN forward/backward, annotated room and RGB–3D correspondence, DINO features, and training logs available at that point.
+2. Confirm remaining owners, GPU access, and a specific data/feature interface; assign report sections.
+3. Decide whether the **optional** extension merits implementation after the baseline: compare averaged valid-view teacher targets (submitted proposal), random valid-view selection (reference comparator), and feature-consistency-based selection (proposed method).
+4. Freeze the **midterm** scope and explicitly identify any technical gaps. Ask the TA for help if correspondence remains unreliable.
+
+**Exit:** A shared go/no-go decision on the optional extension and a realistic list of Friday evidence, not an expanded project.
+
+---
+
+### 5. 🔴 Midterm implementation, report and submission
+**Thursday, October 22: final integration/draft. Friday, October 23, 11:59 PM ET: Canvas submission.**
+
+| Member | Technical priority | Report contribution |
+|---|---|---|
+| Meltem | Supervised DGCNN sanity check; representative point-cloud, EdgeConv, or prediction visualization | Student architecture, implementation status, qualitative diagnostics |
+| Nick | One-room dataset evidence, proposed splits and any *verified* RGB–3D correspondences/visibility masks | Data, split protocol, alignment method and obstacles |
+| Minki | Frozen DINOv2-S feature demo, masking/loss test, teacher cache and distillation prototype if ready | Teacher, alignment objective, implementation progress |
+| Sriram | Reproducible baseline loss/metrics, training curves and experimental configuration | Quantitative results, evaluation protocol, compute |
+| All | Combine verified evidence and review | Challenges, limitations, fallback and post-midterm schedule |
+
+**Midterm evidence priority:** (1) real supervised DGCNN run and metrics if achieved; (2) annotated one-room data/visualization; (3) checked teacher features/correspondence where feasible; (4) initial distillation only if ready. Include an honest status table for anything unfinished. Do **not** invent baseline results or claim correspondence has been validated without a demo.
+
+**Recovery fallback:** If RGB–3D alignment remains blocked, prioritize supervised DGCNN and the submitted proposal's static-vs-dynamic neighborhood ablation; document the distillation blocker and next attempt.
+
+---
+
+### 6. 🟡 Complete core reproduction
+**October 26 – November 6**
+
+| Member | Expected work (proposed) |
+|---|---|
+| Meltem | Stabilize DGCNN architecture, feature extraction and qualitative visualizations |
+| Nick | Fix point-to-view mappings and visibility masks; cache aligned data for training-only scenes |
+| Minki | Cache frozen DINOv2-S teacher features; average valid views per original proposal; train masked-cosine distillation and save checkpoints |
+| Sriram | Run reproducible scratch DGCNN at 25% and 100% labeled-room budgets, with common metrics and validation protocol |
+| All | Integrate teacher-pretraining → student fine-tuning; check matched compute/protocol and resource use |
+
+**Exit:** Scratch results at both budgets and at least one working distillation/fine-tuning run or a documented, TA-reviewed blocker.
+
+---
+
+### 7. 🟡 Complete comparisons and investigate extension
+**November 9 – November 20**
+
+**Minimum experiments from the submitted proposal:**
+
+| Model | 25% labeled training rooms | 100% labeled training rooms |
 |---|---|---|
 | Scratch DGCNN | Required | Required |
-| DINOv2-distilled DGCNN | Required | Required |
+| DINOv2-distilled DGCNN with averaged valid-view features | Required | Required |
 
-**Minimum analysis:**
+**Only after core baseline works and the team approves an extension:**
 
-- Overall mIoU and per-class IoU.
-- Training and validation behavior.
-- Computational cost.
-- Comparative feature visualizations on identical scenes.
-- At least one meaningful failure-case analysis.
-- Sensitivity to labeled-data availability.
+- Compare averaged valid-view targets with a randomly selected valid view and a consistency-selected view, preferably first at 25% labels. With ≥3 views select the observation having the highest average cosine similarity to other valid teacher observations; specify simple behavior for 1–2 views and mask points with none.
+- Control point coverage, source scenes, labeled subsets and training budget. Measure Area-5 mIoU, per-class IoU, runtime, and failure cases; report whether any method is consistently better.
+- Stretch only: fewer RGB views, more seeds, or DINOv3-S versus DINOv2-S as mentioned in the original proposal. Do not add an entirely new backbone, VLM, world model, or dataset before the core experiments finish.
 
-**Proposed extension (only if the team approves and baseline runs finish):** Compare random-view, mean-pooled, and consistency-selected DINO targets, starting at 25% labeled rooms under identical train/validation/test splits. Report point/view coverage and failure cases. Reduced-view experiments, extra seeds, and DINOv3-S remain optional after that.
+| Member | Expected work (proposed) |
+|---|---|
+| Meltem | Compare DGCNN features/segmentation visualizations; inspect view-selection and representation failure cases |
+| Nick | Audit mapping precision and multi-view coverage; prepare reduced-view subset only if feasible |
+| Minki | Run reference distillation and, if adopted, random/mean/consistency teacher-target variants |
+| Sriram | Compare methods fairly with per-class IoU, mIoU, accuracy, runtime, curves and repeated seeds if feasible |
+| All | Assess whether evidence supports a research contribution; draft analysis without promising a workshop acceptance |
+
+**Exit:** Finished scratch-vs-distilled comparisons with reproducible plots and error analysis. Optional extension results are a bonus, not a prerequisite to finishing the course project.
 
 ---
 
