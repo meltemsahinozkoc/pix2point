@@ -1,0 +1,72 @@
+{
+  "scope": "Reconstruct configured initialization and room/sample-seed schedule; does not mutate active models or prove convergence",
+  "state_hash_definition": "sorted state_dict key,dtype,shape,contiguous numpy bytes",
+  "training_steps": 3000,
+  "samples_per_run": 12000,
+  "rows": [
+    {
+      "seed": 0,
+      "graph": "dynamic",
+      "parameter_count": 983181,
+      "initial_state_sha256": "7d6f048d529cba4882a9676f1cbab55ef44ed3b09b98bb18a3cd4c38f12790f9",
+      "reconstructed_full_sampling_trace_sha256": "b33b6175b791800382f5b2db10da251c1a1431313038882574ca11506bca62da"
+    },
+    {
+      "seed": 0,
+      "graph": "geometry_limited",
+      "parameter_count": 983181,
+      "initial_state_sha256": "7d6f048d529cba4882a9676f1cbab55ef44ed3b09b98bb18a3cd4c38f12790f9",
+      "reconstructed_full_sampling_trace_sha256": "b33b6175b791800382f5b2db10da251c1a1431313038882574ca11506bca62da"
+    },
+    {
+      "seed": 0,
+      "graph": "static_xyz",
+      "parameter_count": 983181,
+      "initial_state_sha256": "7d6f048d529cba4882a9676f1cbab55ef44ed3b09b98bb18a3cd4c38f12790f9",
+      "reconstructed_full_sampling_trace_sha256": "b33b6175b791800382f5b2db10da251c1a1431313038882574ca11506bca62da"
+    },
+    {
+      "seed": 1,
+      "graph": "dynamic",
+      "parameter_count": 983181,
+      "initial_state_sha256": "ecd13130d33390ea47057a306caf6a7b5cbc1cb8137ed0837e37850ec58cd2a5",
+      "reconstructed_full_sampling_trace_sha256": "fa61470448f4ac982d90352e2c7f61c65fbae29cda5d5d16339d5ffe27b2e802"
+    },
+    {
+      "seed": 1,
+      "graph": "geometry_limited",
+      "parameter_count": 983181,
+      "initial_state_sha256": "ecd13130d33390ea47057a306caf6a7b5cbc1cb8137ed0837e37850ec58cd2a5",
+      "reconstructed_full_sampling_trace_sha256": "fa61470448f4ac982d90352e2c7f61c65fbae29cda5d5d16339d5ffe27b2e802"
+    },
+    {
+      "seed": 1,
+      "graph": "static_xyz",
+      "parameter_count": 983181,
+      "initial_state_sha256": "ecd13130d33390ea47057a306caf6a7b5cbc1cb8137ed0837e37850ec58cd2a5",
+      "reconstructed_full_sampling_trace_sha256": "fa61470448f4ac982d90352e2c7f61c65fbae29cda5d5d16339d5ffe27b2e802"
+    },
+    {
+      "seed": 2,
+      "graph": "dynamic",
+      "parameter_count": 983181,
+      "initial_state_sha256": "cd8900f28cd9f6f72660853af83a3dc00ff35cf2a5037f510a14d679be428193",
+      "reconstructed_full_sampling_trace_sha256": "b6823fdc3d20fee092424f870afb213c82a93af5bf64c568d3e3393d371be136"
+    },
+    {
+      "seed": 2,
+      "graph": "geometry_limited",
+      "parameter_count": 983181,
+      "initial_state_sha256": "cd8900f28cd9f6f72660853af83a3dc00ff35cf2a5037f510a14d679be428193",
+      "reconstructed_full_sampling_trace_sha256": "b6823fdc3d20fee092424f870afb213c82a93af5bf64c568d3e3393d371be136"
+    },
+    {
+      "seed": 2,
+      "graph": "static_xyz",
+      "parameter_count": 983181,
+      "initial_state_sha256": "cd8900f28cd9f6f72660853af83a3dc00ff35cf2a5037f510a14d679be428193",
+      "reconstructed_full_sampling_trace_sha256": "b6823fdc3d20fee092424f870afb213c82a93af5bf64c568d3e3393d371be136"
+    }
+  ],
+  "passed": true
+}

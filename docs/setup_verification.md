@@ -20,10 +20,21 @@ zero optimizer updates. Fresh CUDA smoke checks for the six repeat configs
 also passed at batch size 4 and 1,024 points, including one optimizer step
 and clean/noisy/replay forwards. These are functional checks.
 
-Real training is now in progress: `dynamic`, `geometry_limited`, and
-`static_xyz` at training seeds 0/1/2, plus `dynamic` with the 100% room budget
-at seed 0. All runs use 30 epochs × 100 clean-input updates. Completed
-robustness results are pending.
+All ten real training runs completed with exit 0: three graph policies at
+seeds 0/1/2 and the 100% room-budget dynamic control at seed 0. Each completed
+30 epochs × 100 updates; best checkpoints use clean validation mIoU.
+
+An independent read-only audit recalculated all 300 epoch and 53 endpoint
+confusion matrices. Metrics, per-class counts, exact checkpoint pairing,
+clean re-evaluation, and 42-room/39,241,568-point coverage matched. All 63
+planned evaluation/diagnostic jobs completed with exit 0. Static seed-0 replay
+exactly matched ordinary corrupted evaluation.
+
+All ten fixed-block graph diagnostics passed their invariants. Supplementary
+locality counts and 800 exploratory block confusions plus 40 pooled confusions
+were also independently checked. The exploratory sample sometimes has 12
+rather than 13 IoU classes; this is recorded and does not affect the full-room
+13-class results. See the [results report](results/2026-10-21/REPORT.md).
 
 Tested environment: Python 3.10, PyTorch 2.4.1+cu121, NumPy 1.26.4,
 pandas 2.2.3, and pytest 8.3.5. Synthetic outputs are marked

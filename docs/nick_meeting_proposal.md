@@ -1,19 +1,24 @@
 # Graph rewiring and RGB robustness
 
-Meeting proposal — October 21, 2026
+Meeting notes and pilot results — October 21, 2026
 
 ## Research question
 
 **Does RGB corruption hurt DGCNN segmentation partly by changing feature-space
 neighbors? Can restricting those neighbors to local XYZ candidates help?**
 
-I propose starting with a small S3DIS experiment that tests this question
-directly. It needs point-cloud XYZRGB and labels, so we can run it before the
-registered-image and DINOv2 pipeline is ready.
+I tested this question with S3DIS XYZRGB and labels, before using registered
+images or DINOv2 teacher features.
 
-Current status: all training/validation rooms are cached on NAS. The three
-graph policies are training at seeds 0/1/2; a 100% room-budget dynamic run
-at seed 0 is also in progress. Robustness results are pending.
+All ten training runs and 53 full-validation evaluations are complete.
+At primary RGB noise σ=0.10, geometry-limited gains 0.25 pp over dynamic,
+compared with a 1.13 pp clean gain; its corruption drop is 0.88 pp larger.
+Dynamic clean-graph replay lowers mIoU by 8.23 ± 3.27 pp across three seeds.
+
+The initial robustness hypothesis is not supported by this pilot. The next
+question is whether features and graph construction need to adapt together
+when appearance changes. See the [results report](results/2026-10-21/REPORT.md)
+for every severity, seed, figure, and limitation.
 
 ## Why this is worth testing
 
@@ -33,13 +38,16 @@ also remove useful connections, so we need both clean and corrupted results.
 
 Color sensitivity has already been studied, including in a
 [CVPR 2025 Workshop paper](https://openaccess.thecvf.com/content/CVPR2025W/XAI4CV/html/Ciprian-Sanchez_Explaining_3D_Point_Cloud_Semantic_Segmentation_Models_Through_Adversarial_Attacks_CVPRW_2025_paper.html).
-The useful next step here is to separate the effect of graph rewiring from
-the effect of changed feature values. Any publication claim will need results
-and a fuller related-work comparison.
+The useful step is to intervene on graph indices while keeping the checkpoint
+and corrupted input fixed. This tests that intervention, not a causal
+decomposition of the total error. Publication novelty still needs a closer
+related-work comparison and stronger evidence.
 
 ## Experiment
 
-Train two models on the same clean inputs and 25% labeled-room subset:
+The primary comparison is dynamic versus geometry-limited, with static XYZ
+as a control. All three use the same clean inputs and 25% labeled-room subset
+with matched training seeds 0, 1, and 2:
 
 | Policy | First-layer graph | Later-layer graphs |
 |---|---|---|
@@ -71,17 +79,17 @@ the clean counterpart, so it is an **oracle diagnostic**, not a deployment metho
 |---|---|
 | Replay helps; geometry-limited also helps. | Repeat the experiment and investigate graph constraints further. |
 | Replay helps; geometry-limited does not. | Rewiring matters in this test, but this constraint does not solve it. |
-| Replay does not help. | Other effects may dominate; avoid attributing the degradation to rewiring. |
+| Replay does not help. | Clean indices do not recover performance in this intervention; graph–feature interactions may matter. |
 | Smaller noise-related drop, but much worse clean mIoU. | Report the trade-off alongside absolute corrupted mIoU. |
 
-## What to finish by Friday
+## Completed for Friday
 
-- A scratch `dynamic` checkpoint and a matched `geometry_limited` checkpoint.
+- Matched scratch checkpoints for all three policies and seeds 0/1/2.
 - Clean and corrupted validation mIoU, per-class IoU, and full-point coverage.
 - The same-checkpoint clean-graph replay result.
 - Configs, room lists, curves, checkpoints, and a short account of the findings.
 
-The starting budget is 30 epochs × 100 updates, batch size 4, 1,024 points,
+The completed budget was 30 epochs × 100 updates, batch size 4, 1,024 points,
 and Adam at 0.001. Select checkpoints by clean validation mIoU. Keep Area 5 for
 final testing. Use matched training seeds 0, 1, and 2 to check consistency.
 Report each seed and the mean ± sample standard deviation.
@@ -110,12 +118,12 @@ registered views, teacher targets, and a separate controlled experiment.
 
 ## Meeting introduction
 
-> I want to study how DGCNN's graph changes when RGB becomes unreliable.
-> RGB can affect both the features and the neighbors selected in later layers.
-> I will use clean-graph replay to test the role of those changed neighbors,
-> then compare the normal dynamic graph with feature kNN restricted to local
-> XYZ candidates. The first experiment needs only S3DIS and two matched
-> training runs, which gives us a practical target for Friday.
+> I tested how DGCNN responds when RGB becomes unreliable. Restricting feature
+> neighbors to local XYZ candidates improved clean performance, but did not
+> reduce the corruption drop. Replaying clean graphs also made predictions
+> worse across all three seeds. I want to understand how features and graph
+> construction adapt together, then test whether DINOv2 distillation changes
+> that response. The scratch baselines, paired evaluations, and plots are ready.
 
 The repository lists the midterm deadline as October 23, 11:59 PM ET
 (October 24, 12:59 PM KST). Confirm the submission time on Canvas.

@@ -1,6 +1,8 @@
 # Experiment protocol
 
-Planned experiment — October 21, 2026. Trained results are pending.
+Executed protocol — October 21, 2026. All ten training runs and 53
+full-validation endpoints completed. See the [results report](results/2026-10-21/REPORT.md).
+The settings below were fixed before the corruption results.
 
 ## Questions
 
@@ -144,3 +146,15 @@ Compare graph policy × scratch/distilled pretraining under matched fine-tuning.
 Teacher-target corruption needs an experiment that holds point input fixed
 while changing cached supervision. RGB-input corruption alone cannot answer
 that question.
+
+## Analyses added around the pilot
+
+Supplementary locality measurements use the exact saved diagnostic blocks to
+report XYZ candidate membership and physical edge distances. All 60 rows
+reproduce the base semantic edge counts.
+
+After seeing the first seed-0 replay results, an exploratory analysis compared
+G2/G3 indices saved from clean and noisy paths in all four combinations.
+Mixed combinations keep those indices fixed; they do not recompute downstream
+graphs. This uses the same 20,480-point sample and is reported separately from
+the 53 full-validation endpoints. It does not change the original protocol.

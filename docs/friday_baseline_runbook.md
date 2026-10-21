@@ -4,6 +4,11 @@ Run commands from the repository root. The first experiment compares
 `dynamic` and `geometry_limited` DGCNN on the same 25% labeled rooms, with
 `static_xyz` as a control. Use matched training seeds 0, 1, and 2.
 
+The October 21 pilot is complete. Start with the
+[results report](results/2026-10-21/REPORT.md). Existing `runs/nick-scratch-*`
+directories are preserved; use `--output-dir` with a fresh path when repeating
+training commands. The commands below also document the original setup.
+
 ## Environment
 
 On this server, use the prepared `./.venv/bin/python` environment.
@@ -197,3 +202,16 @@ evaluation protocol is fixed.
 For the midterm, bring the real training/evaluation outputs, fixed configs and
 splits, and a short explanation of the findings. See the
 [meeting proposal](nick_meeting_proposal.md) and [setup checks](setup_verification.md).
+
+## Completed artifacts
+
+- Primary endpoints and plots: `docs/results/2026-10-21/REPORT.md`.
+- Local checkpoints: `runs/nick-scratch-*/best.pt` and `last.pt`.
+- Full summary: `runs/nick-real-summary-v1/`.
+- Graph locality: `runs/nick-real-locality-v1/`.
+- Exploratory frozen-index replay: `runs/nick-real-replay-interactions-v1/`.
+
+The report includes every seed and severity, per-class IoU, checkpoint hashes,
+exact JSON logs, PNG/PDF figures, and analysis-source snapshots. Do not use the
+fixed-block diagnostics as full-validation metrics. Distillation and Area-5
+final testing are still pending.
