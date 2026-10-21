@@ -209,3 +209,16 @@ def test_corruption_bound_to_raw_point_not_chunk_size_or_padding(nas_fixture):
                 assert np.all(perturbed[ids == raw, 3:] == perturbed[ids == raw, 3:][0])
         by_size.append(colors)
     assert np.array_equal(*by_size)
+
+
+def test_eval_chunks_sample_the_tile_instead_of_coordinate_strips():
+    x, y = np.meshgrid(np.arange(16), np.arange(16))
+    xyz = np.column_stack([x.ravel(), y.ravel(), np.zeros(256)]).astype(float)
+    room = s3dis.Room("Area_1", "grid_fixture", xyz, np.zeros((256, 3), np.uint8),
+                      np.zeros(256, np.int64), np.zeros(256, np.int32))
+    blocks = list(evaluation_blocks(room, n=64, block=20))
+    first_indices = blocks[0][2][blocks[0][3]]
+    # Coordinate sorting alone would put each chunk in a four-column strip.
+    assert np.ptp(room.xyz[first_indices, 0]) > 10
+    assert np.ptp(room.xyz[first_indices, 1]) > 10
+    assert np.array_equal(np.sort(np.concatenate([b[2][b[3]] for b in blocks])), np.arange(256))

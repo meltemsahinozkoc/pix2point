@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import hashlib
 import json
+import hashlib
 import math
 from pathlib import Path
 import shutil
@@ -171,7 +172,8 @@ def evaluation_blocks(room: s3dis.Room, n: int, block: float, rgb_noise_std: flo
                       noise_seed: int = 0):
     """Yield features, labels, raw_indices, valid_mask; each raw row counts once.
 
-    Non-overlapping XY tiles are sorted spatially then chunked. A final short
+    Non-overlapping XY tiles use a fixed room/tile-seeded permutation before
+    chunking, so a block samples the tile rather than a thin coordinate strip. A final short
     chunk repeats its own rows for model context only: those repeats have a
     false mask. No voxel thinning, random crop or point subsampling in eval.
     """
@@ -183,7 +185,11 @@ def evaluation_blocks(room: s3dis.Room, n: int, block: float, rgb_noise_std: flo
     order = np.lexsort((np.arange(len(room)), room.xyz[:, 2], room.xyz[:, 1], room.xyz[:, 0], keys[:, 1], keys[:, 0]))
     boundaries = np.flatnonzero(np.any(keys[order][1:] != keys[order][:-1], axis=1)) + 1
     for tile in np.split(order, boundaries):
-        center = mn[:2] + (keys[tile[0]] + .5) * block
+        tile_xy = keys[tile[0]]
+        identity = f"eval-chunks-v1|{room.area}/{room.room}|{tile_xy[0]},{tile_xy[1]}"
+        shuffle_seed = int.from_bytes(hashlib.sha256(identity.encode()).digest()[:8], "little")
+        tile = np.random.default_rng(shuffle_seed).permutation(tile)
+        center = mn[:2] + (tile_xy + .5) * block
         origin = np.array([*center, mn[2]])
         for start in range(0, len(tile), n):
             real = tile[start:start + n]
