@@ -1,134 +1,116 @@
-# Nick's proposal: graph rewiring and RGB robustness
+# Graph rewiring and RGB robustness
 
-Independent discussion proposal for October 21, 2026.
-Branch: `proposal/nick-geometry-robustness`.
+Meeting proposal — October 21, 2026
 
-## Research question and rationale
+## Research question
 
-**How much does feature-space graph rewiring contribute to DGCNN segmentation
-degradation under RGB corruption? Can restricting dynamic kNN to XYZ-local
-candidate neighbors reduce that degradation while retaining clean performance?**
+**Does RGB corruption hurt DGCNN segmentation partly by changing feature-space
+neighbors? Can restricting those neighbors to local XYZ candidates help?**
 
-The current DGCNN builds its first graph from XYZ, then recomputes later graphs
-from learned features. RGB corruption can change both **feature values** and
-**which points exchange information**. Keeping XYZ fixed lets us study those
-effects without also corrupting geometry. The
-[DGCNN paper](https://arxiv.org/abs/1801.07829) motivates feature-space graphs
-through semantic relationships over long spatial distances. Restricting those
-edges could also hurt clean performance, so the benefit is not guaranteed.
+I propose starting with a small S3DIS experiment that tests this question
+directly. It needs point-cloud XYZRGB and labels, so we can run it before the
+registered-image and DINOv2 pipeline is ready.
 
-Here, **RGB corruption means changing input RGB values**, not switching kNN
-spaces between layers. XYZ-first and feature-space-later is the normal design:
+## Why this is worth testing
 
-```text
-G1 = kNN(XYZ)                         # unchanged when only RGB changes
-h1 = EdgeConv(concat(XYZ, RGB), G1)   # RGB can change these features
-G2 = kNN(h1)                        # those changed features can rewire neighbors
-```
+DGCNN uses XYZ kNN in the first layer and feature-space kNN in later layers.
+This is its normal design. RGB corruption means changing input RGB values:
 
-Color sensitivity itself is already studied, including in a
+`G1 = kNN(XYZ)` → `h1 = EdgeConv(XYZRGB, G1)` → `G2 = kNN(h1)`
+
+When RGB changes, G1 stays the same. EdgeConv uses all six XYZRGB channels,
+so h1 can change and G2 can connect different points.
+
+Feature-space neighbors can capture useful semantic relationships across
+spatial distances, as described in the
+[DGCNN paper](https://arxiv.org/abs/1801.07829). The question is whether those
+connections become less useful when RGB is unreliable. Restricting them could
+also remove useful connections, so we need both clean and corrupted results.
+
+Color sensitivity has already been studied, including in a
 [CVPR 2025 Workshop paper](https://openaccess.thecvf.com/content/CVPR2025W/XAI4CV/html/Ciprian-Sanchez_Explaining_3D_Point_Cloud_Semantic_Segmentation_Models_Through_Adversarial_Attacks_CVPRW_2025_paper.html).
-Spatial graph constraints are not claimed as a new invention either. The
-contribution to investigate is a **controlled analysis of graph rewiring and
-its clean-performance/robustness trade-off in a compact student**. Publication
-novelty and performance gains remain unverified.
+The useful next step here is to separate the effect of graph rewiring from
+the effect of changed feature values. Any publication claim will need results
+and a fuller related-work comparison.
 
-This is Nick's own direction, separate from view selection and patch assignment.
-The first experiment needs only S3DIS XYZRGB/labels, so it can produce a Friday
-pilot without waiting for registered images or a teacher pipeline.
+## Experiment
 
-## A diagnostic before a method claim
+Train two models on the same clean inputs and 25% labeled-room subset:
 
-Using the same trained dynamic DGCNN checkpoint and identical validation points:
-
-1. Forward the clean input and record all three layer graphs.
-2. Corrupt RGB, keep XYZ/labels unchanged, and evaluate normally.
-3. Evaluate the identical corrupted input with the clean graphs replayed,
-   keeping weights unchanged.
-
-Recovery in step 3 would show that the graph intervention matters for the
-measured degradation. No recovery is also possible. This is a controlled
-diagnostic, not a complete causal decomposition. **Clean-graph replay is an
-oracle control**, requiring the clean counterpart; it is not deployable.
-
-## Proposed comparison
-
-| Policy | First graph | Later graphs | Role |
-|---|---|---|---|
-| `dynamic` | XYZ kNN | Feature-space kNN within the input block. | Existing DGCNN baseline. |
-| `geometry_limited` | XYZ kNN | Feature kNN among the 64 nearest XYZ candidates. | Primary intervention. |
-| `static_xyz` | XYZ kNN | Reuse the first XYZ graph. | Optional control. |
-
-Keep k=20 and all learned layers/parameter counts identical. Candidate neighbors
-are block-local, not whole-room or fixed-radius neighborhoods. Equal parameter
-and update counts do not establish equal runtime; report actual cost.
-
-## Friday experiment
-
-| Priority | Training | Evaluation |
+| Policy | First-layer graph | Later-layer graphs |
 |---|---|---|
-| Required baseline | Clean XYZRGB, `dynamic`, 25% labeled training rooms. | Clean validation and Gaussian RGB corruption. |
-| Primary comparison | Same clean data/initialization/update schedule, `geometry_limited`, same 25% rooms. | Identical raw points and corruption draws. |
-| Mechanism control | No new training; reuse dynamic checkpoint. | Corrupted RGB with clean graphs replayed. |
-| If time remains | `static_xyz` at 25%, or the 100% label-budget baseline. | Same protocol. |
+| `dynamic` | XYZ kNN. | Feature-space kNN within the input block. |
+| `geometry_limited` | XYZ kNN. | Feature-space kNN among 64 XYZ candidates. |
+| `static_xyz` — optional | XYZ kNN. | Reuse the first graph. |
 
-Primary corruption severity: standard deviation 0.10 on RGB scaled to [0,1],
-clipped after corruption. Prepared secondary severities are 0.05/0.20. Use the
-same underlying per-raw-point Gaussian draw across models, chunks, and
-severities. XYZ, labels, and evaluation batching remain fixed.
-This is a synthetic stress test, not a benchmark of actual camera failures.
+Use k=20 and the same learned layers. Candidate neighbors come from the input
+block. The models have the same parameter count, but runtime may differ.
 
-Freeze room manifests, label subsets, seeds, sample order, widths, optimizer,
-update count, and **clean-validation** checkpoint selection. Hold out complete
-validation rooms from Areas 1–4 and 6; keep Area 5 untouched. Initial settings:
-30 epochs × 100 updates, batch 4, 1,024 points, Adam 0.001. These are pilot
-settings, not convergence or paper-reproduction claims.
+Evaluate the selected checkpoints on clean and corrupted RGB. Keep XYZ,
+labels, validation points, and noise draws fixed. The primary noise standard
+deviation is 0.10 on RGB scaled to [0,1]; 0.05 and 0.20 are secondary settings.
+Clip RGB to [0,1] after adding noise.
 
-Report clean mIoU, corrupted mIoU, their difference, per-class IoU, full raw-point
-coverage, and cost. A smaller drop with worse clean/absolute noisy mIoU is a
-trade-off, not automatically an improvement. One seed is preliminary evidence.
+### Clean-graph replay
 
-## What the outcomes would mean
+Use the same dynamic checkpoint for this diagnostic:
 
-- **Replay helps; geometry-limited helps:** pursue graph constraints and repeat seeds.
-- **Replay helps; geometry-limited does not:** rewiring matters, but this constraint is inadequate.
-- **Replay does not help:** do not claim rewiring explains the failure.
-- **Smaller drop but much worse clean mIoU:** report the cost explicitly.
+1. Run the clean input and save the graph indices from each layer.
+2. Run the corrupted input normally.
+3. Run the identical corrupted input with the saved clean graphs.
 
-See the [experiment protocol](graph_robustness_protocol.md) for controls and
-the [runbook](friday_baseline_runbook.md) for executable commands.
+The difference between steps 2 and 3 tests the effect of replacing graph
+indices while keeping the weights and corrupted input fixed. Replay requires
+the clean counterpart, so it is an **oracle diagnostic**, not a deployment method.
 
-## Connection to DINOv2 distillation
+| Result | Interpretation |
+|---|---|
+| Replay helps; geometry-limited also helps. | Repeat the experiment and investigate graph constraints further. |
+| Replay helps; geometry-limited does not. | Rewiring matters in this test, but this constraint does not solve it. |
+| Replay does not help. | Other effects may dominate; avoid attributing the degradation to rewiring. |
+| Smaller noise-related drop, but much worse clean mIoU. | Report the trade-off alongside absolute corrupted mIoU. |
 
-The variants preserve the student's 256-dimensional embedding, so we can later
-compare the same graph policies under scratch and DINOv2-distilled pretraining.
-That requires actual teacher training and matched fine-tuning experiments.
-**RGB-input corruption is not teacher-target corruption.** The Friday pilot
-does not establish robustness to bad correspondence or a distillation benefit.
+## What to finish by Friday
 
-The inherited one-batch overfit only checks implementation; synthetic smoke
-results also do not measure S3DIS generalization. Only completed real-data runs
-belong in the midterm results table.
+- A scratch `dynamic` checkpoint and a matched `geometry_limited` checkpoint.
+- Clean and corrupted validation mIoU, per-class IoU, and full-point coverage.
+- The same-checkpoint clean-graph replay result.
+- Configs, room lists, curves, checkpoints, and a short account of the findings.
 
-## Deliverables and schedule
+The starting budget is 30 epochs × 100 updates, batch size 4, 1,024 points,
+and Adam at 0.001. Select checkpoints by clean validation mIoU. Keep Area 5 for
+final testing. One seed gives an initial result; repeat seeds before drawing
+a strong conclusion.
 
-- **Wednesday:** agree on the independent question; freeze the protocol and finish NAS data setup.
-- **Thursday:** parse data; complete dynamic 25%, then the matched geometry-limited run if feasible.
-- **Friday:** evaluate clean/noisy/replay conditions; verify artifacts and write actual results/limitations.
+The optional static graph and 100% label-budget runs can follow the first
+two-model comparison. The [runbook](friday_baseline_runbook.md) has the commands,
+and the [protocol](graph_robustness_protocol.md) records the controls.
 
-The repository lists October 23, 11:59 PM ET as the midterm deadline
-(October 24, 12:59 PM KST); confirm Canvas. Reuse the shared loader/model and
-coordinate the training handoff with Sriram. Nick owns this experiment's
-question, graph intervention, protocol, and analysis.
+## Connection to distillation
 
-## One-minute meeting introduction
+The graph policies retain the student's 256-dimensional embedding interface.
+We can later compare scratch and DINOv2-distilled models under the same graph
+policies and fine-tuning settings.
 
-> My proposal is to study the student's graph rather than view selection.
-> DGCNN recomputes neighbors from learned features, so unreliable RGB can change
-> both the features and which points exchange information. I want to measure
-> how much graph rewiring contributes to degradation with a same-checkpoint
-> clean-graph replay control. Then I will compare the normal dynamic graph with
-> feature kNN restricted to local XYZ candidates. The Friday pilot only needs
-> S3DIS: two clean-trained models at the same label budget, evaluated on identical
-> clean and corrupted validation points. Later we can test whether DINOv2
-> distillation changes this effect, but the first experiment stands on its own.
+These sources of error should stay separate:
+
+| Term | Meaning |
+|---|---|
+| RGB corruption | Input RGB values change; XYZ and point identities stay fixed. |
+| Correspondence noise | A point receives the wrong pixel/view feature, such as a chair point receiving a wall feature after a projection or visibility error. |
+| Teacher-target ambiguity | Projection is correct, but a patch contains multiple objects or the teacher feature is ambiguous. |
+
+The first experiment tests RGB corruption. Studying correspondence noise needs
+registered views, teacher targets, and a separate controlled experiment.
+
+## Meeting introduction
+
+> I want to study how DGCNN's graph changes when RGB becomes unreliable.
+> RGB can affect both the features and the neighbors selected in later layers.
+> I will use clean-graph replay to test the role of those changed neighbors,
+> then compare the normal dynamic graph with feature kNN restricted to local
+> XYZ candidates. The first experiment needs only S3DIS and two matched
+> training runs, which gives us a practical target for Friday.
+
+The repository lists the midterm deadline as October 23, 11:59 PM ET
+(October 24, 12:59 PM KST). Confirm the submission time on Canvas.

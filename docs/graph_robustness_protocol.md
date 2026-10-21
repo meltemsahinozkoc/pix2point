@@ -1,107 +1,119 @@
-# Experiment protocol: graph rewiring under RGB corruption
+# Experiment protocol
 
-Status: proposed pilot protocol, October 21, 2026. No real held-out result is
-claimed here. Downloaded datasets and derived caches stay on NAS.
+Planned experiment — October 21, 2026. Trained results are pending.
 
 ## Questions
 
-**RQ1:** With identical DGCNN weights and corrupted input, how does replaying
-clean-input graphs change held-out segmentation?
+1. How does clean-graph replay change segmentation on corrupted RGB when the
+   input and checkpoint stay fixed?
+2. Does geometry-limited dynamic kNN improve corrupted mIoU, and what happens
+   to clean mIoU?
 
-**RQ2:** Does restricting dynamic feature kNN to XYZ-local candidates improve
-corrupted mIoU, and what is the clean mIoU cost?
-
-Both hypotheses may fail. Predeclare standard deviation 0.10 as primary;
-0.05/0.20 are secondary. The initial study is two models at the same 25% room
-label budget and training seed. Broader budgets/seeds follow after the pilot.
+The first comparison uses two models, 25% labeled rooms, and training seed 0.
+The primary RGB noise standard deviation is 0.10. Values 0.05 and 0.20 are
+secondary settings.
 
 ## Graph policies
 
-```text
-dynamic:          N_l(i) = kNN_k(h_l(i), all points in the input block)
-static_xyz:       N_l(i) = kNN_k(x_i, all points in the input block)
-geometry_limited: C(i)   = kNN_64(x_i, all points in the input block)
-                  N_l(i) = kNN_k(h_l(i), points in C(i))
-```
+For a point with XYZ position x and layer feature h:
 
-Every first-layer graph is XYZ kNN. Use k=20, include self as in the inherited
-model, and preserve all learned layers, dropout, classifier, and state-dict
-layout. XYZ candidates are fixed within a forward pass. Their physical radius
-depends on sampled-block density. Parameter counts match; computation may not.
+| Policy | Neighbors in later layers |
+|---|---|
+| `dynamic` | The k nearest points in feature space within the input block. |
+| `static_xyz` | The k nearest XYZ points, reused from the first layer. |
+| `geometry_limited` | The k nearest feature-space points among the 64 nearest XYZ candidates. |
+
+All first-layer graphs use XYZ kNN. Use k=20 and preserve the inherited
+self-neighbor convention, learned layers, dropout, classifier, and state-dict
+layout. XYZ candidates stay fixed during a forward pass. Their physical radius
+depends on the sampled block. Report runtime as well as parameter count.
 
 ## Training controls
 
-- Train Areas 1, 2, 3, 4, and 6, excluding complete validation rooms.
-- Validation: seeded 20% per training Area, rounded up while retaining training rooms.
-- Labels: nested seeded 25%/100% **room** subsets; 25% rounded up.
-- Pilot: 25% rooms, training seed 0, clean XYZRGB; no noise augmentation.
-- Match initialization, room/sample RNG, batch/point counts, block/voxel sampling,
-  optimizer, updates, widths, dropout, and clean-validation checkpoint selection.
-- Area 5 stays untouched. The optional 100% condition is not a seed repeat.
+- Train on Areas 1, 2, 3, 4, and 6, reserving complete validation rooms.
+- Reserve a seeded 20% of rooms per training Area, rounded up while leaving
+  training rooms available.
+- Select nested, seeded 25% and 100% labeled-room subsets from the remaining
+  pool. Round the 25% room count up.
+- Train on clean XYZRGB with no noise augmentation.
+- Match initialization, room/sample RNG, batch size, point count, block/voxel
+  sampling, optimizer, update count, widths, and dropout.
+- Select checkpoints by clean validation mIoU.
+- Keep Area 5 for final testing.
 
-State that the inherited model has 6-channel XYZRGB input, unlike 9-channel
-reference S3DIS variants. The fixed unlabeled training pool is retained for
-future distillation, but this first pilot performs no teacher pretraining.
+The current model takes six XYZRGB channels. Reference DGCNN S3DIS
+implementations may use nine channels, so describe this difference when
+reporting the baseline. Keep the full unlabeled training pool for future
+distillation.
 
-## Corruption
+## RGB corruption
 
-For raw point `i` in room `r`, generate a stable seeded Gaussian vector once:
+Generate one standard Gaussian vector per raw point and RGB channel, using a
+stable room ID and noise seed:
 
-```text
-rgb_noisy = clip(rgb_clean / 255 + sigma * epsilon[r,i], 0, 1)
-sigma in {0, 0.05, 0.10, 0.20}; primary sigma = 0.10
-```
+`rgb_noisy = clip(rgb_clean / 255 + sigma * epsilon, 0, 1)`
 
-Use the same draw across models/severities, indexed by raw point ID across
-chunks and padding. Keep XYZ, labels, ordering, tiling, and batches fixed.
-Reported sigma is before clipping. This is a synthetic stress test, not an
-adversarial attack, camera benchmark, or teacher-target-noise experiment.
-Correlated appearance changes and RGB-removal controls are useful next steps
-before broad robustness or graph-specific claims.
+Use sigma in {0, 0.05, 0.10, 0.20}. Reuse the same Gaussian draw across
+models, chunks, and severities. Padding duplicates use the same raw-point draw.
+Keep XYZ, labels, point order, tiles, and batches fixed.
 
-## Same-checkpoint replay
+Sigma describes noise before clipping. This is a synthetic stress test.
+Later work can add correlated appearance changes and RGB-removal controls.
 
-| Condition | Input | Layer graphs |
+## Clean-graph replay
+
+Use the same dynamic checkpoint in all three conditions:
+
+| Condition | Input | Graph indices |
 |---|---|---|
-| Clean | Clean XYZRGB. | Clean forward pass. |
-| Corrupted | Fixed XYZ, corrupted RGB. | Corrupted forward pass. |
-| Clean-graph replay | Identical corrupted input. | Indices from the clean forward pass of the same checkpoint. |
+| Clean | Clean XYZRGB. | Computed from the clean input. |
+| Corrupted | Fixed XYZ, corrupted RGB. | Computed from the corrupted input. |
+| Replay | The same corrupted input. | Saved from the clean forward pass. |
 
-Replay intervenes on indices while allowing feature activations to change.
-Recovery is evidence about this specific intervention, not a full causal
-decomposition. Replay requires a clean counterpart and an extra forward pass:
-label it **oracle diagnostic**, separate from deployable geometry-limited
-performance and single-pass inference cost.
+Replay changes the graph indices while allowing feature activations to respond
+to the corrupted input. Its result tests that intervention in this checkpoint.
+It requires a clean counterpart and an extra forward pass, so report it as an
+oracle diagnostic and include the extra cost.
 
-The model exposes graphs for future neighbor-overlap analysis; the baseline
-runner does not yet produce graph-churn statistics. Do not report them as measured.
+The model exposes graph indices for later neighbor-overlap analysis. The
+runner currently reports segmentation metrics rather than graph-churn statistics.
 
-## Evaluation
+## Validation
 
-Evaluate every annotation-derived point in every reserved validation room with
-deterministic non-overlapping XY tiles and spatial chunks of 1,024 points.
-Mask repeat-padding. No evaluation voxel thinning or random subsampling.
-Verify covered points equal raw points in each room, then aggregate a single
-13×13 confusion matrix; do not average block mIoUs.
+Evaluate every annotation-derived point in each reserved room:
 
-Report clean/corrupted mIoU, per-class IoU, and
-`drop(sigma) = mIoU(clean) - mIoU(sigma)` (multiply by 100 for percentage points).
-Report oracle replay separately. Include room lists, label counts, updates,
-selected epoch, seeds, class support, coverage, and elapsed time.
+1. Divide the room into non-overlapping XY tiles.
+2. Shuffle each tile with a fixed room/tile seed, then make 1,024-point chunks.
+   Each chunk gets points from across the tile instead of a narrow strip.
+3. Repeat-pad short chunks and mask the added entries.
+4. Check that each raw point is counted exactly once.
+5. Aggregate one 13×13 confusion matrix across rooms.
 
-Classes with zero union have `IoU=null` and are excluded from macro mIoU;
-predicted-only classes have IoU zero. Report the contributing class count.
-This is a validation protocol, not a published Area-5 score reproduction.
-A smaller drop alone can reward poor clean performance or ignoring RGB;
-report absolute scores and all declared severities. One training seed does not
-establish statistical robustness.
+Use all raw points during evaluation, without voxel thinning or random
+subsampling. Compute metrics from the aggregate confusion matrix rather than
+averaging block mIoUs. This validation procedure differs from published
+multi-vote Area-5 protocols.
 
-## Claims and next stage
+## Results to report
 
-Neither dynamic kNN, geometric constraints, nor color vulnerability is claimed
-as new in isolation. A stronger contribution needs an evidenced interaction,
-prior-work positioning, and repeated matched experiments.
+- Clean mIoU and per-class IoU.
+- Corrupted mIoU at each declared severity.
+- `drop(sigma) = mIoU(clean) - mIoU(sigma)`, expressed in percentage points.
+- Replay mIoU for the same dynamic checkpoint and severity.
+- Room lists, label counts, updates, selected epoch, seeds, class support,
+  point coverage, and elapsed time.
 
-Later compare graph policy × scratch/distilled pretraining with matched
-fine-tuning. Teacher-target corruption would hold point input fixed and vary
-cached supervision; current RGB perturbation does not substitute for that test.
+A class with zero union has `IoU=null` and is excluded from macro mIoU.
+A predicted-only class has IoU zero. Report `miou_class_count` alongside mIoU.
+
+Show absolute scores together with the drop: a small drop can reflect poor
+clean performance or low RGB reliance. Report all declared severities.
+One seed provides an initial comparison; further seeds are needed to assess
+how stable the result is.
+
+## Later experiments
+
+Compare graph policy × scratch/distilled pretraining under matched fine-tuning.
+Teacher-target corruption needs an experiment that holds point input fixed
+while changing cached supervision. RGB-input corruption alone cannot answer
+that question.
