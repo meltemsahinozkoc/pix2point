@@ -11,6 +11,10 @@ I propose starting with a small S3DIS experiment that tests this question
 directly. It needs point-cloud XYZRGB and labels, so we can run it before the
 registered-image and DINOv2 pipeline is ready.
 
+Current status: all training/validation rooms are cached on NAS. The three
+graph policies are training at seeds 0/1/2; a 100% room-budget dynamic run
+at seed 0 is also in progress. Robustness results are pending.
+
 ## Why this is worth testing
 
 DGCNN uses XYZ kNN in the first layer and feature-space kNN in later layers.
@@ -41,7 +45,7 @@ Train two models on the same clean inputs and 25% labeled-room subset:
 |---|---|---|
 | `dynamic` | XYZ kNN. | Feature-space kNN within the input block. |
 | `geometry_limited` | XYZ kNN. | Feature-space kNN among 64 XYZ candidates. |
-| `static_xyz` — optional | XYZ kNN. | Reuse the first graph. |
+| `static_xyz` — control | XYZ kNN. | Reuse the first graph. |
 
 Use k=20 and the same learned layers. Candidate neighbors come from the input
 block. The models have the same parameter count, but runtime may differ.
@@ -79,11 +83,12 @@ the clean counterpart, so it is an **oracle diagnostic**, not a deployment metho
 
 The starting budget is 30 epochs × 100 updates, batch size 4, 1,024 points,
 and Adam at 0.001. Select checkpoints by clean validation mIoU. Keep Area 5 for
-final testing. One seed gives an initial result; repeat seeds before drawing
-a strong conclusion.
+final testing. Use matched training seeds 0, 1, and 2 to check consistency.
+Report each seed and the mean ± sample standard deviation.
 
-The optional static graph and 100% label-budget runs can follow the first
-two-model comparison. The [runbook](friday_baseline_runbook.md) has the commands,
+The static graph is a control for the two-model comparison. The 100% room
+budget provides a separate fixed-update dynamic baseline.
+The [runbook](friday_baseline_runbook.md) has the commands,
 and the [protocol](graph_robustness_protocol.md) records the controls.
 
 ## Connection to distillation

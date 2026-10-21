@@ -1,7 +1,8 @@
 # Setup and experiment runbook
 
 Run commands from the repository root. The first experiment compares
-`dynamic` and `geometry_limited` DGCNN on the same 25% labeled rooms.
+`dynamic` and `geometry_limited` DGCNN on the same 25% labeled rooms, with
+`static_xyz` as a control. Use matched training seeds 0, 1, and 2.
 
 ## Environment
 
@@ -88,6 +89,9 @@ S3DIS performance.
 
 ## Prepare S3DIS
 
+On this server, all 162 training-pool and 42 validation rooms are already
+cached on NAS. The commands below prepare a new checkout or verify the cache.
+
 ```bash
 export S3DIS_ROOT=/home/nas3/user/wooseok/DB/S3DIS/Stanford3dDataset_v1.2
 .venv/bin/python scripts/check_dataset.py --root "$S3DIS_ROOT" --report runs/dataset-readiness.json
@@ -96,7 +100,8 @@ export S3DIS_ROOT=/home/nas3/user/wooseok/DB/S3DIS/Stanford3dDataset_v1.2
 
 One preparation creates the shared manifest and caches for both label budgets.
 It reserves 20% of rooms per training Area for validation and selects nested
-25%/100% labeled-room subsets. Both seeds start at 0. Area 5 is reserved for
+25%/100% labeled-room subsets. The split seed is 0; training uses seeds
+0/1/2. The 25% subset has 41 rooms and 31.2% of training points. Area 5 is reserved for
 final testing and is not parsed by default.
 
 The inventory check verifies the layout. Preparation then parses training and
@@ -108,7 +113,7 @@ Point IDs follow annotation concatenation, which can differ from whole-room
 TXT order. Source fingerprints and annotation offsets are saved with each
 room cache.
 
-## Train the two models
+## Train the graph policies
 
 Choose an available GPU with `nvidia-smi`, then run:
 
@@ -120,6 +125,11 @@ CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=4 .venv/bin/python scripts/train_baseline
 Both configs use the same 25% room subset, seeds, 1,024 points, batch size 4,
 k=20, Adam at 0.001, and 30 epochs × 100 updates. Training uses clean RGB.
 The local policy selects feature neighbors from 64 XYZ candidates.
+
+The static control uses `scratch-25-static.json`. The six repeat configs
+add `-seed1` or `-seed2` to each base name, for example
+`scratch-25-local-seed1.json`. They change only `seed` and `output_dir`.
+Use an available GPU and a fresh output directory for every run.
 
 These settings give an initial training budget. Check the curves before
 drawing conclusions about convergence. Best checkpoints are selected by clean
@@ -176,8 +186,10 @@ Report clean and corrupted mIoU, their difference, per-class IoU,
 metric policy for every comparison. The [protocol](graph_robustness_protocol.md)
 explains the details.
 
-If time remains, run `scratch-25-static.json` as a graph control or
-`scratch-100.json` for the larger label budget. Final Area-5 preparation
+The current run set includes `scratch-25-static.json` and its seed repeats
+as graph controls, plus `scratch-100.json` at seed 0 for the larger room
+budget. The latter uses the same update count, so it is a fixed-compute
+comparison and does not establish convergence. Final Area-5 preparation
 requires `--include-test --allow-test`; test evaluation requires
 `--split test --allow-test` with a checkpoint. Use these after the
 evaluation protocol is fixed.

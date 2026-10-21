@@ -9,7 +9,9 @@ Planned experiment — October 21, 2026. Trained results are pending.
 2. Does geometry-limited dynamic kNN improve corrupted mIoU, and what happens
    to clean mIoU?
 
-The first comparison uses two models, 25% labeled rooms, and training seed 0.
+The primary comparison uses `dynamic` and `geometry_limited`, with
+`static_xyz` as a control. All use the same 25% labeled rooms and paired
+training seeds 0, 1, and 2.
 The primary RGB noise standard deviation is 0.10. Values 0.05 and 0.20 are
 secondary settings.
 
@@ -26,7 +28,8 @@ For a point with XYZ position x and layer feature h:
 All first-layer graphs use XYZ kNN. Use k=20 and preserve the inherited
 self-neighbor convention, learned layers, dropout, classifier, and state-dict
 layout. XYZ candidates stay fixed during a forward pass. Their physical radius
-depends on the sampled block. Report runtime as well as parameter count.
+depends on the sampled block. Report elapsed time and parameter count.
+Concurrent jobs prevent a fair architecture-speed comparison.
 
 ## Training controls
 
@@ -75,8 +78,9 @@ to the corrupted input. Its result tests that intervention in this checkpoint.
 It requires a clean counterpart and an extra forward pass, so report it as an
 oracle diagnostic and include the extra cost.
 
-The model exposes graph indices for later neighbor-overlap analysis. The
-runner currently reports segmentation metrics rather than graph-churn statistics.
+The model exposes graph indices. The training/evaluation runner reports
+segmentation metrics; `scripts/diagnose_graph_robustness.py` separately
+measures neighbor Jaccard and semantic edge purity on fixed blocks.
 
 ## Validation
 
@@ -108,8 +112,31 @@ A predicted-only class has IoU zero. Report `miou_class_count` alongside mIoU.
 
 Show absolute scores together with the drop: a small drop can reflect poor
 clean performance or low RGB reliance. Report all declared severities.
-One seed provides an initial comparison; further seeds are needed to assess
-how stable the result is.
+The current comparison uses matched training seeds 0, 1, and 2. Report the
+mean and sample standard deviation across those runs, along with each seed.
+Three seeds do not give a strong confidence claim. Corruption seed 0 is
+shared, so this variability describes training seeds rather than repeated
+corruption draws.
+
+## Current evaluation set
+
+The following conditions were fixed before any corruption results:
+
+| Condition | Full-validation endpoints |
+|---|---:|
+| Three policies × three training seeds × clean/0.05/0.10/0.20 RGB noise | 36 |
+| Dynamic clean-graph replay × three seeds × 0.05/0.10/0.20 | 9 |
+| Geometry-limited replay at 0.10 × three seeds, supplementary | 3 |
+| Static XYZ replay at 0.10, seed 0, invariant check | 1 |
+| 100% room-budget dynamic, seed 0 × clean/0.05/0.10/0.20 | 4 |
+
+These 53 endpoints use the same 42 validation rooms and 39,241,568 raw
+points. The 100% run is a separate fixed-update control.
+
+Graph diagnostics use a separate fixed sample: the first two sorted
+validation rooms per training Area and the first two full, nonpadded blocks
+per room. Report Jaccard and semantic edge purity with the sample scope;
+they are not full-validation estimates.
 
 ## Later experiments
 

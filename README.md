@@ -6,16 +6,17 @@ segmentation.
 **Does RGB corruption hurt segmentation partly by changing feature-space
 neighbors? Can geometry-limited dynamic kNN reduce this effect?**
 
-The first experiment uses S3DIS XYZRGB and labels. It compares two models
-trained on the same 25% labeled-room subset:
+The first experiment uses S3DIS XYZRGB and labels. It compares three graph
+policies on the same 25% labeled-room subset, with training seeds 0, 1, and 2:
 
 | Model | How later layers choose neighbors |
 |---|---|
 | `dynamic` | kNN in the learned feature space, as in the current DGCNN. |
 | `geometry_limited` | Feature-space kNN among the 64 nearest XYZ candidates. |
+| `static_xyz` | Reuse the first XYZ graph in every layer. |
 
-Both use k=20 and the same learned layers. A third condition,
-**clean-graph replay**, evaluates the dynamic checkpoint on corrupted RGB while
+All policies use k=20 and the same learned layers.
+**Clean-graph replay** evaluates the dynamic checkpoint on corrupted RGB while
 keeping its clean-input graphs fixed. This helps test the effect of graph
 rewiring. It requires the clean input, so it is an oracle diagnostic.
 
@@ -31,7 +32,11 @@ rewiring. It requires the clean input, so it is an oracle diagnostic.
 - The S3DIS loader and DGCNN are reused from `mso-explore@dd3bccd`.
 - The branch adds room splits, NAS preprocessing, graph policies, scratch
   training, RGB corruption evaluation, and clean-graph replay.
-- Tests and CPU/CUDA functional checks pass. Trained baseline results are pending.
+- All 162 training-pool and 42 validation rooms are preprocessed on NAS.
+- **73 tests passed**, including real-data and CPU/CUDA functional checks.
+- Three policies × three training seeds are running at the 25% room budget.
+  A single-seed 100% `dynamic` run provides a larger-budget control.
+  Trained robustness results are pending.
 - Datasets and preprocessing caches are stored under
   `/home/nas3/user/wooseok/DB`. Configs are in `configs_exp/nick-baseline/`.
 
@@ -48,7 +53,9 @@ segmentation fine-tuning. Inference uses XYZRGB point clouds without the teacher
 
 Training uses S3DIS Areas 1–4 and 6, with complete rooms reserved for
 validation. Area 5 is the final test set. Label budgets are 25% and 100% of
-training rooms. Distillation also needs registered Stanford 2D-3D-S images.
+training rooms. The 25% subset contains 41 rooms and 31.2% of training raw
+points; it is a room budget. Distillation also needs registered Stanford
+2D-3D-S images.
 
 The graph experiment can start with the point-cloud data. The models retain
 the per-point embedding interface for later DINOv2 distillation.
