@@ -1,4 +1,31 @@
 
+# Nick's proposal: graph rewiring and RGB robustness
+
+This discussion branch, `proposal/nick-geometry-robustness`, builds on the
+loader and DGCNN in `mso-explore@dd3bccd`. Nick's independent question is:
+**How much does feature-space graph rewiring contribute to segmentation
+degradation under RGB corruption, and can XYZ-constrained candidate neighbors
+reduce that degradation without sacrificing clean performance?**
+
+The Friday pilot needs only S3DIS XYZRGB and labels. It compares matched
+scratch models and includes a same-checkpoint clean-graph replay diagnostic.
+It does not depend on the view-selection proposal. Later distillation experiments
+require separate evidence; input RGB noise is not teacher-target noise.
+
+Read in this order:
+
+1. [Meeting proposal](docs/nick_meeting_proposal.md): research question, experiment scope, ownership, and a short speaking script.
+2. [Friday runbook](docs/friday_baseline_runbook.md): environment, NAS data layout, smoke test, and real-data training commands.
+3. [Experiment protocol](docs/graph_robustness_protocol.md): graph policies, corruption controls, endpoints, and limits on claims.
+
+**Evidence status:** The inherited one-batch overfit is an implementation check.
+Synthetic setup checks are also implementation checks. Neither is held-out
+S3DIS performance. Real-data results require the dataset and a completed run.
+Raw datasets and preprocessing caches belong under
+`/home/nas3/user/wooseok/DB`, outside this checkout.
+
+---
+
 # Pixels to Points (pix2point)
 ### Distilling 2D Foundation Representations into a Lightweight 3D Scene Model
 

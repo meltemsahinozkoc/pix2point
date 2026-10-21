@@ -1,0 +1,6 @@
+# Tested with Python 3.10. Keep torch installation separate when reusing an existing CUDA build.
+# CUDA wheel: pip install --index-url https://download.pytorch.org/whl/cu121 torch==2.4.1
+numpy==1.26.4
+pandas==2.2.3
+torch==2.4.1
+pytest==8.3.5
