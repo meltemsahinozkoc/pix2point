@@ -80,14 +80,21 @@ The only change to existing code: `baseline.common.NAS_ROOT` can be overridden w
 
 ```bash
 export PIX2POINT_NAS_ROOT=/home/work/minki/pix2point_data
+export TORCH_HOME=/home/work/minki/pix2point_data/torch_home
 cd /home/work/minki/pix2point
 python -m venv --system-site-packages .venv      # reuses the server's torch/CUDA build
 .venv/bin/pip install pytest pandas matplotlib   # only if missing
 .venv/bin/python -m pytest -q
 ```
 
-The DINOv2 code and weights are fetched once by `torch.hub`, from GitHub and dl.fbaipublicfiles.com,
-into `~/.cache/torch/hub`. The weight SHA256 is recorded in the feature cache.
+The teacher loads `facebookresearch/dinov2:main` through `torch.hub` with `skip_validation=True`, so a
+pre-filled cache needs no network access. On KT2 and KT_CPU only `/home/work/minki` is shared (NFS);
+each host's `~/.cache` is local. Every job therefore sets
+`TORCH_HOME=/home/work/minki/pix2point_data/torch_home`. That directory holds
+`hub/facebookresearch_dinov2_main` (code commit `7764ea0f912e53c92e82eb78a2a1631e92725fc8`, recorded in
+`.source_commit`) and `hub/checkpoints/dinov2_vits14_pretrain.pth` (SHA256 `b938bf1b…a29aef60cd9`).
+The feature cache records both. On a machine with internet access, a plain
+`torch.hub.load("facebookresearch/dinov2", "dinov2_vits14")` fills the same cache.
 
 ## Data
 
@@ -106,29 +113,60 @@ curl -fL https://cvg-data.inf.ethz.ch/2d3ds/no_xyz/area_1_no_xyz.tar \
 Use the non-aligned `Stanford3dDataset_v1.2`, as the existing baseline does. The registration check
 decides whether its coordinates match the 2D-3D-S poses.
 
+**What was done on KT2 (2026-10-22).** KT2 and KT_CPU could not reach the ETH mirror, and their
+connections to Hugging Face and dl.fbaipublicfiles.com were reset or timed out. The archives were
+therefore downloaded on a workstation in parallel 256 MB ranges and copied to KT2 over parallel `scp`.
+They were then verified by SHA256 on the server:
+
+| File | Bytes | SHA256 |
+|---|---:|---|
+| `Stanford3dDataset_v1.2.zip` (ETH) | 5,149,528,258 | `089a94adb7576f7c4593f9869c84c6f3fa5135e160b8e117107011d8d96dabda` |
+| `area_3_no_xyz.tar` (ETH), filtered to `area_3/data/{rgb,depth,pose}` + `area_3/3d/{camera_to_room.json,pointcloud.mat}` → `area_3_frames.tar` | 13,800,714,240 → 4,930,140,160 | filtered: `e7f08ab880d7007e2cc2d5e83d525c9db3225d805bd57bae04e454a2e518d160` |
+
+The first pilot uses Area 3 (13.8 GB, 3,704 perspective frames, 21 rooms with frames), not Area 1
+(32.7 GB). Area 3 S3DIS rooms without any frame: `hallway_5`, `storage_2`. The KT2 split is identical
+to the team manifest, room for room (162 train-pool / 42 val / 41 labelled / 68 test). Only the
+recorded `data_root` differs.
+
+## Registration check (real data, Area 3)
+
+`scripts/check_registration.py` on `office_3`, `conferenceRoom_1` and `hallway_1` used 6 views each,
+200k sampled points and a 0.1 m tolerance. Output: `runs/registration-area3/report.json` and overlays.
+
+| Convention | Depth-consistent / has-depth | Median \|z − depth\| | Point vs image colour diff / shuffled | Centre = `camera_location` |
+|---|---|---|---|---|
+| `w2c_opencv` | 0.70 / 0.95 / 0.82 | 1–13 mm | 0.58 / 0.54 / 0.39 | yes (all views) |
+| `w2c_opengl` | 0.10 / 0.05 / 0.04 | 0.1–2 m | 0.97 / 1.18 / 0.96 | yes |
+| `c2w_*` | 0 | — | — | no |
+
+`camera_rt_matrix` is world→camera in OpenCV axes, and S3DIS v1.2 (non-aligned) shares the 2D-3D-S
+world frame. The teacher configs use `w2c_opencv`. The same check confirmed that annotation order and
+whole-room TXT order differ in `office_3` and `conferenceRoom_1`, with the same rows in another order.
+That is why targets are keyed to the room cache order.
+
 ## Pipeline commands
 
 ```bash
 P=.venv/bin/python; C=configs_exp/distill-pilot
 # 0. Room caches and the fixed split (existing tool; Area 5 is not cached). CPU.
 $P scripts/prepare_baseline.py --config $C/baseline-scratch-25-kt2.json
-# 1. Registration check (CPU): pick the camera convention, then set it in teacher-area1.json.
+# 1. Registration check (CPU): pick the camera convention, then set it in teacher-area3.json (verified: w2c_opencv).
 $P scripts/check_registration.py --stanford2d3ds-root $D/Stanford2D3DS --cache-root $D/S3DIS/pix2point-cache \
-   --s3dis-root $D/S3DIS/Stanford3dDataset_v1.2 --room Area_1/office_1 --room Area_1/hallway_1 --out runs/registration-area1
+   --s3dis-root $D/S3DIS/Stanford3dDataset_v1.2 --room Area_3/office_3 --room Area_3/conferenceRoom_1 --room Area_3/hallway_1 --out runs/registration-area3
 # 2. Teacher features (GPU), 3. targets (GPU or --device cpu)
-CUDA_VISIBLE_DEVICES=0 $P scripts/extract_teacher_features.py --config $C/teacher-area1.json
-CUDA_VISIBLE_DEVICES=0 $P scripts/build_teacher_targets.py --config $C/teacher-area1.json
+CUDA_VISIBLE_DEVICES=0 $P scripts/extract_teacher_features.py --config $C/teacher-area3.json
+CUDA_VISIBLE_DEVICES=0 $P scripts/build_teacher_targets.py --config $C/teacher-area3.json
 # 4. Distillation, 5. fine-tuning (distilled and matched scratch control)
-CUDA_VISIBLE_DEVICES=0 $P scripts/train_distill.py --config $C/distill-area1.json
-CUDA_VISIBLE_DEVICES=0 $P scripts/finetune_distilled.py --config $C/finetune-distilled-25.json
+CUDA_VISIBLE_DEVICES=0 $P scripts/train_distill.py --config $C/distill-area3.json
+CUDA_VISIBLE_DEVICES=0 $P scripts/finetune_distilled.py --config $C/finetune-distilled-area3-25.json
 CUDA_VISIBLE_DEVICES=1 $P scripts/finetune_distilled.py --config $C/finetune-scratch-25.json
 # 6. Validation re-evaluation of a checkpoint, example predictions, report figures
-$P scripts/finetune_distilled.py --config $C/finetune-distilled-25.json --eval-only runs/finetune-distilled-25-seed0/best.pt --output-dir runs/eval-distilled-25-val
-$P scripts/export_predictions.py --run runs/finetune-distilled-25-seed0 --out runs/pred-distilled-25
+$P scripts/finetune_distilled.py --config $C/finetune-distilled-area3-25.json --eval-only runs/finetune-distilled-area3-25-seed0/best.pt --output-dir runs/eval-distilled-area3-25-val
+$P scripts/export_predictions.py --run runs/finetune-distilled-area3-25-seed0 --out runs/pred-distilled-area3-25
 $P scripts/export_predictions.py --run runs/finetune-scratch-25-seed0 --out runs/pred-scratch-25
-$P scripts/report_distill.py --distill-run runs/distill-area1-seed0 \
-   --finetune-run distilled=runs/finetune-distilled-25-seed0 --finetune-run scratch=runs/finetune-scratch-25-seed0 \
-   --predictions distilled=runs/pred-distilled-25 --predictions scratch=runs/pred-scratch-25 --out runs/report-distill-pilot
+$P scripts/report_distill.py --distill-run runs/distill-area3-seed0 \
+   --finetune-run distilled=runs/finetune-distilled-area3-25-seed0 --finetune-run scratch=runs/finetune-scratch-25-seed0 \
+   --predictions distilled=runs/pred-distilled-area3-25 --predictions scratch=runs/pred-scratch-25 --out runs/report-distill-pilot
 ```
 
 Every run directory is fresh, and existing directories are refused. Feature and target caches skip rooms
@@ -148,7 +186,7 @@ that are already cached, and they never overwrite.
 
 | | Distillation | Fine-tuning |
 |---|---|---|
-| Rooms | Area 1 `train_pool` rooms with registered frames | 25% labelled subset (41 rooms); validation on all 42 val rooms |
+| Rooms | Area 3 `train_pool` rooms with registered frames (18 in the pool, minus rooms without frames) | 25% labelled subset (41 rooms); validation on all 42 val rooms |
 | Updates | 30 epochs × 100 × batch 4 | 30 epochs × 100 × batch 4 (same as `scratch-25`) |
 | Optimiser | Adam, lr 1e-3 | Adam, lr 1e-3 |
 | Points / k / graph | 1024 / 20 / dynamic | 1024 / 20 / dynamic |
@@ -156,7 +194,7 @@ that are already cached, and they never overwrite.
 
 ## Known limitations
 
-- The pilot distils only on Area 1, so it is a working baseline and not a tuned method. One seed shows
+- The pilot distils only on Area 3, so it is a working baseline and not a tuned method. One seed shows
   only that the pipeline works, not that distillation helps.
 - Candidate views are restricted to the point's own room. Points seen only through doors from other rooms
   get no target.

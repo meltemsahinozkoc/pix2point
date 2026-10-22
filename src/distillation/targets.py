@@ -29,6 +29,7 @@ from distillation.teacher import Preprocess, pixel_to_patch
 TARGET_FILES = ("target", "valid", "n_views")
 OBSERVATION_FILES = ("obs_point", "obs_view", "obs_uv", "obs_patch")
 EPS = 1e-6
+GATHER_CHUNK = 262_144
 
 
 def build_room_targets(xyz: np.ndarray, cameras: Iterable[tuple[np.ndarray, np.ndarray, np.ndarray]],
@@ -55,10 +56,12 @@ def build_room_targets(xyz: np.ndarray, cameras: Iterable[tuple[np.ndarray, np.n
             continue
         patch = pixel_to_patch(uv[idx], depth.shape, pre)
         fmap = torch.from_numpy(np.array(features[v], dtype=np.float32)).to(dev)               # (C, G, G), copied off the mmap
-        rows, cols = torch.from_numpy(patch[:, 0]).to(dev), torch.from_numpy(patch[:, 1]).to(dev)
-        z_pv = F.normalize(fmap[:, rows, cols].T, dim=1, eps=EPS)                                  # (M, C)
+        # Normalising each patch vector once equals normalising every gathered copy of it.
+        units = F.normalize(fmap, dim=0, eps=EPS).reshape(C, -1).T.contiguous()                  # (G*G, C)
+        flat = torch.from_numpy(patch[:, 0] * fmap.shape[2] + patch[:, 1]).to(dev)
         tidx = torch.from_numpy(idx).to(dev)
-        total.index_add_(0, tidx, z_pv)
+        for s in range(0, len(idx), GATHER_CHUNK):   # bounded temporaries for views that see millions of points
+            total.index_add_(0, tidx[s:s + GATHER_CHUNK], units[flat[s:s + GATHER_CHUNK]])
         count.index_add_(0, tidx, torch.ones_like(tidx, dtype=torch.int32))
         if keep_observations:
             observations["obs_point"].append(idx.astype(np.int64))
@@ -75,7 +78,7 @@ def build_room_targets(xyz: np.ndarray, cameras: Iterable[tuple[np.ndarray, np.n
     total.div_(torch.where(valid, norm, torch.ones_like(norm))[:, None])
     total[~valid] = 0.
     n_views = count.cpu().numpy()
-    result = {"target": total.half().cpu().numpy(), "valid": valid.cpu().numpy(),
+    result = {"target": total.cpu().half().numpy(), "valid": valid.cpu().numpy(),
               "n_views": n_views.astype(np.int16), "per_view": per_view,
               "degenerate_mean_points": int((has_view & ~valid).sum())}
     if keep_observations:
