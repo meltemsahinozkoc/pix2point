@@ -131,7 +131,14 @@ def build_targets(config: dict, keep_observations: bool = True, log=print) -> di
         save_room_targets(target_root, room_id, result, meta)
         summary["rooms"][room_id] = result["stats"]
         s = result["stats"]
-        log(f"targets {room_id}: coverage {s['coverage']:.3f}, views/point {s['views_per_valid_point_mean']:.2f}")
+        peak = ""
+        if torch.cuda.is_available() and str(config["device"]).startswith("cuda"):
+            # Rooms differ in size, so cached blocks of earlier rooms cannot be reused; release them per room.
+            peak = f", peak allocated {torch.cuda.max_memory_allocated() / 2 ** 30:.2f} GiB"
+            del result
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+        log(f"targets {room_id}: coverage {s['coverage']:.3f}, views/point {s['views_per_valid_point_mean']:.2f}{peak}")
     store = TargetStore(target_root, Path(config["cache_root"]))
     for room_id in summary["rooms"]:
         store.get(room_id)  # alignment and hash check of every written room
