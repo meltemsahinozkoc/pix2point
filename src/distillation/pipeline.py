@@ -51,8 +51,8 @@ def extract_features(config: dict, backbone: torch.nn.Module | None = None, chec
     pre = Preprocess(image_size=config["image_size"])
     teacher = DinoV2Teacher(backbone, pre, amp=config["amp"]).to(device)
     meta = teacher_metadata(teacher)
-    if any(p.requires_grad for p in teacher.parameters()):
-        raise RuntimeError("teacher parameters must be frozen")
+    if any(p.requires_grad for p in teacher.parameters()) or any(m.training for m in teacher.modules()):
+        raise RuntimeError("teacher must be frozen and in eval mode")
     before = sum(float(p.double().sum()) for p in teacher.parameters())
     root = Path(config["feature_root"])
     summary = {"rooms": {}, "teacher": meta, "view_reports": reports, "determinism_checked": False}

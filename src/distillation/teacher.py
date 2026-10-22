@@ -81,7 +81,7 @@ class DinoV2Teacher(nn.Module):
             f"{HUB_REPO}:{HUB_REF}", HUB_MODEL, trust_repo=True, skip_validation=True)
         self.pre, self.amp = pre, amp
         self.backbone.requires_grad_(False)
-        self.backbone.eval()
+        self.eval()
 
     def train(self, mode: bool = True):
         return super().train(False)  # the teacher never leaves eval mode (no dropout / drop-path)
