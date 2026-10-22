@@ -1,243 +1,143 @@
-### Deadline legend
+# Pixels to Points workplan
 
-- 🔴 **COURSE DEADLINE:** Official submission or required course activity.
-- 🟡 **INTERNAL CHECKPOINT:** Proposed team milestone. Complete the specified work before the next official deadline.
+## Agreed project direction
 
----
+- The midterm submission covers the shared baseline: **DGCNN with DINOv2 feature distillation, followed by supervised fine-tuning and evaluation**.
+- Improvements are not required for the midterm. A scratch-only DGCNN does not replace the agreed distilled baseline.
+- Individual research questions will be defined after the midterm, informed by the baseline and its observed limitations.
+- This plan lists course deadlines only. Internal checkpoints and internal draft deadlines have been removed.
 
-### 1. 🔴 Project Proposal
-**September 28, 2026, 11:59 PM ET**
+See [README.md](README.md) for the baseline architecture, losses, data protocol, and reproduction records.
 
-| Member | Contributions |
-|---|---|
-| All | Initial brainstorming, literature exploration, research direction, methodology discussions, and collaborative review. |
-| Meltem | Co-developed the annotated outline with Nick and wrote the initial LaTeX proposal draft. |
-| Nick | Co-developed the annotated outline with Meltem, including methodology and experimental scope. |
-| Minki | Contributed to ideation, technical discussions, literature review, and methodology refinement. |
-| Sriram | Contributed to ideation, technical discussions, literature review, and experimental planning. |
-| All | Collaboratively reviewed and edited the proposal in Overleaf before submission. |
+## Course deadlines
 
-**Deliverable:** Submit the project proposal through Canvas.
+Dates and submission routes are retained from the supplied team workplan. A listed deadline or assigned task is not evidence of completion.
 
----
-
-### 2. 🟡 Initial Setup and Interface Agreement
-**October 2, 2026**
-
-Each member should begin independently using synthetic data or small samples. No one should need to wait for another member's completed implementation.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Study DGCNN and EdgeConv. Implement an initial encoder with accessible intermediate features. Create a point-cloud visualization notebook using synthetic or sample data. |
-| Nick | Investigate S3DIS modalities, inspect camera metadata, load one annotated room, and propose training/validation splits and a consistent point-indexing convention. |
-| Minki | Load DINOv2-S, extract patch-level features from sample RGB images, and document preprocessing, output shapes, patch resolution, and GPU requirements. |
-| Sriram | Set up the PyTorch trainer, configuration system, logging, checkpointing, and reproducibility settings. Implement and unit-test segmentation metrics. |
-
-**Team agreement:** Freeze the initial interfaces for point-cloud inputs, encoder outputs, teacher targets, validity masks, and training configurations.
-
-**Exit criteria:** All four components run independently, their interfaces are documented, and every member has committed initial code.
-
----
-
-### 3. 🟡 Feasibility Checkpoint
-**October 7, 2026**
-
-Our first critical technical checkpoint. Demonstrate that the supervised model and the proposed feature-transfer pipeline are feasible.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Implement and test EdgeConv and the DGCNN forward/backward pass. Visualize k-nearest-neighbor relationships and intermediate features. |
-| Nick | Freeze the training, validation, and test split definitions, including the 25% labeled subset. Demonstrate valid RGB-to-3D correspondence on a small sample, including visibility checks. |
-| Minki | Implement teacher-feature caching, feature aggregation, and masked cosine-alignment loss. Test with synthetic correspondences before integrating real data. |
-| Sriram | Integrate the DGCNN encoder into the training pipeline. Run a supervised training sanity check and verify gradients, loss, checkpointing, and evaluation. |
-
-**Required demonstrations:**
-
-1. An annotated S3DIS room in an interactive viewer.
-2. A working DGCNN forward/backward pass.
-3. A small supervised training run.
-4. Visually verified RGB-to-3D correspondence and projected DINOv2 features on a sample of points.
-
-**Decision:** If correspondence is unreliable, restrict the initial pipeline to one room and seek TA guidance before scaling.
-
----
-
-### 4. 🟡 Integrated Prototype
-**October 16, 2026**
-
-Integrate the independently developed components into a working small-scale pipeline.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Finalize the initial DGCNN encoder, segmentation head, and intermediate-feature interface. Integrate the encoder with the visualization notebook. |
-| Nick | Finalize the initial dataset loader and preprocessing. Produce verified correspondence files, visibility masks, and stable point indices for a manageable training subset. |
-| Minki | Integrate cached DINOv2 features with the DGCNN projection head. Verify gradient flow and complete the first small-scale distillation run. |
-| Sriram | Complete the first reproducible supervised baseline run. Integrate the distillation training mode into the common trainer and establish consistent experiment configurations. |
-
-**Required demonstrations:**
-
-- Initial supervised DGCNN metrics and training curves.
-- Verified teacher features mapped onto a point cloud.
-- Initial distillation loss curve and checkpoint.
-- A working route from pretrained encoder to supervised fine-tuning.
-
-**Go/no-go decision:** If distillation is still infeasible, consult the TA about the static-versus-dynamic DGCNN reproduction fallback before the midterm.
-
----
-
-### 5. 🔴 Midterm Report
-**October 23, 2026, 11:59 PM ET**
-
-🟡 **Internal draft deadline: October 20**
-
-The midterm must demonstrate the implemented baseline, initial results, technical progress, challenges, and a clear completion plan.
-
-| Member | Technical deliverables | Report responsibility |
+| Deliverable | Course deadline (Eastern Time) | Submission or activity |
 |---|---|---|
-| Meltem | Validated DGCNN architecture and initial neighborhood, feature, and segmentation visualizations. | Model architecture, implementation, and visual diagnostics. |
-| Nick | Documented data pipeline, split definitions, correspondence quality, and alignment challenges. | Dataset, preprocessing, and 2D-to-3D correspondence. |
-| Minki | Working teacher-feature extraction and initial distillation implementation, with preliminary results where feasible. | DINOv2 teacher, distillation objective, and feature alignment. |
-| Sriram | Initial quantitative baseline results, training/validation curves, and reproducible experiment configurations. | Experimental setup, baseline reproduction, metrics, and initial results. |
-| All | Review the complete report, interpret the initial findings, and agree on the remaining experiments. | Collaborative editing and final submission. |
+| Project proposal | September 28, 2026, 11:59 PM | Canvas |
+| Midterm report, 4–5 pages | October 23, 2026, 11:59 PM | Canvas |
+| Five-minute video presentation | December 4, 2026, 6:00 PM | Course Google Form |
+| Peer-review weekend | December 5–6, 2026 | Complete assigned reviews and answer project questions |
+| Peer-review responses | December 6, 2026, 11:59 PM | Respond to all questions on the project's Piazza thread |
+| Final report | December 9, 2026, 11:59 PM | Canvas; optional teammate contribution forms also due |
 
-**Minimum evidence:**
+## Midterm tasks and ownership
 
-- Implemented supervised DGCNN baseline with initial quantitative results.
-- Documented dataset and evaluation protocol.
-- Visual evidence of 2D-to-3D correspondence, if verified.
-- Distillation prototype or clearly documented progress and blockers.
-- Training/validation plots and a concrete plan for the final experiments.
+**Deliverable:** A 4–5-page report explaining the implemented baseline and presenting evidence from the team's own work. Report partial progress honestly if any stage remains incomplete.
 
-**Submission:** Midterm report through Canvas.
-
----
-
-### 6. 🟡 Main Training Experiments
-**November 6, 2026**
-
-The goal is to establish reproducible scratch baselines and complete distillation pretraining.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Validate the integrated DGCNN architecture. Begin comparing intermediate features from scratch and pretrained encoders using a fixed visualization scene. Investigate model-related failures. |
-| Nick | Complete teacher-target preprocessing for the fixed training pool. Audit correspondence quality, validity masks, and feature coverage. Support Minki with alignment issues. |
-| Minki | Complete DINOv2-to-DGCNN pretraining. Save pretrained encoder checkpoints, loss curves, and feature-alignment diagnostics. Begin distilled-model fine-tuning using the common trainer. |
-| Sriram | Complete scratch DGCNN training at both 25% and 100% labeled-room budgets. Validate experiment tracking, model selection, metrics, and computational-cost recording. |
-
-**Experimental controls:**
-
-- Identical DGCNN architecture and point inputs.
-- Identical labeled subsets within each annotation budget.
-- Fixed unlabeled pretraining pool.
-- Consistent supervised training and validation protocol.
-- No validation or test scenes in pretraining.
-
-**Exit criteria:** Both scratch baseline conditions are complete, the pretrained encoder is available, and at least one distilled fine-tuning run is underway.
-
----
-
-### 7. 🟡 Experimental Completion and Analysis
-**November 20, 2026**
-
-Complete the four required experimental conditions before investing in optional extensions.
-
-| Member | Tasks and expected deliverables |
-|---|---|
-| Meltem | Complete comparative visualizations: projected teacher features, scratch/distilled student embeddings, segmentation predictions, and representative errors. Investigate what the features reveal about learned representations. |
-| Nick | Audit correspondence coverage and dataset consistency. Investigate alignment-related failure cases. Prepare a reduced-view dataset variant if an optional ablation is feasible. |
-| Minki | Complete distilled-model fine-tuning at both annotation budgets. Analyze convergence, alignment, and transfer effectiveness. Run one optional teacher/view ablation only if the core experiments are finished. |
-| Sriram | Consolidate results from all four conditions. Produce mIoU and per-class IoU tables, learning curves, training-cost summaries, and quantitative comparisons. |
-| All | Jointly interpret results, identify representative failure cases, and decide whether additional experiments are warranted. |
-
-**Required experiment matrix:**
-
-| Model | 25% labeled rooms | 100% labeled rooms |
+| Owner | Technical tasks | Report contribution and evidence |
 |---|---|---|
-| Scratch DGCNN | Required | Required |
-| DINOv2-distilled DGCNN | Required | Required |
+| Meltem | Implement/check the DGCNN encoder, teacher-space projection head, and segmentation head; verify tensor shapes and gradients; prepare a prediction visualization | Actual architecture, inputs/outputs, implementation details, and visual diagnostics |
+| Nick | Prepare a manageable real-data subset and disjoint room splits; preserve point IDs; verify camera geometry, visibility, and RGB-to-3D correspondence | Dataset and preprocessing, room/view lists, a checked correspondence example, and match coverage |
+| Minki | Extract frozen DINOv2-S features; build/cache valid teacher targets with Nick; implement masked cosine alignment; support distillation training | Teacher specification, target construction, distillation loss, run evidence, and unresolved alignment/training issues |
+| Sriram | Update README and workplan on main; integrate distillation and fine-tuning into the trainer; save run records; evaluate the fine-tuned model and produce curves/metrics | Experimental setup, reproduction instructions, run configurations, initial quantitative results, and documentation |
+| All | Document initial attempts and lessons; assemble, review, and submit the report | Problem and motivation, related work, interpretation, limitations, next steps, actual contributions, and repository link |
 
-**Minimum analysis:**
+Tasks may run in parallel: model checks, data/correspondence checks, and report drafting can begin independently. Distillation requires verified teacher targets and a working student; fine-tuning requires the resulting student checkpoint. Quantitative segmentation results require fine-tuning and the evaluator to work.
 
-- Overall mIoU and per-class IoU.
-- Training and validation behavior.
-- Computational cost.
-- Comparative feature visualizations on identical scenes.
-- At least one meaningful failure-case analysis.
-- Sensitivity to labeled-data availability.
+### Practical scope for the remaining work
 
-**Optional extensions:** Reduced RGB-view availability, DINOv3-S teacher, or additional seeds. Attempt these only after the core experiment is complete.
+The documentation changes are ready to transfer to main and do not depend on training. Experimental readiness is currently unconfirmed: the team must establish whether the dataset, registered views, camera metadata, GPU, and runnable code are available. Starting all of these components from scratch is not a reliable one-day commitment.
 
----
+Keep the experimental target to one small end-to-end pilot, using available components and existing run artifacts wherever possible:
 
-### 8. 🔴 Video Presentation
-**December 4, 2026, 6:00 PM ET**
+1. **Inspect readiness and existing evidence.** Identify what already runs, the exact data available, and which artifacts can be reused. Check the student forward/backward pass and evaluator. Verify one real image-to-point alignment and that teacher targets contain valid matches.
+2. **Run a short sanity attempt.** Use a small fixed sample to check feature dimensions, the validity mask, finite loss, student gradients, and checkpoint loading. Record corrections and failures; synthetic or debugging outputs must be labeled as such.
+3. **Run the baseline pilot.** Use a documented subset of training rooms and available registered views. Distill into DGCNN, then fine-tune the pretrained student with semantic labels and evaluate on separate validation rooms. Set the run length using measured step/evaluation time and available compute. Save the actual number of updates and completed stages.
+4. **Assemble the evidence and report.** Use the existing logs to produce distillation/fine-tuning curves, initial validation metrics, and one prediction-versus-ground-truth figure. Write methods and related work while runs execute. Explain which conclusions the small pilot can and cannot support.
 
-🟡 **Internal milestones:** November 27 storyboard; December 2 completed video draft.
+The sanity attempt and pilot document initial iteration; explain their different purposes and what changed. They are not a controlled comparison of improved methods. Reuse earlier attempts if available, retaining their original run IDs. No additional ablation, image-selection method, teacher variant, or full 25%/100% experiment matrix is assigned before the midterm.
 
-The video is limited to five minutes and should prioritize the scientific question, experimental evidence, visual demonstrations, and conclusions.
+If teacher correspondence, data access, or training blocks the pilot, name the blocker, owner, completed stages, and missing artifacts in the report. Seek course guidance if the mandatory baseline evidence cannot be produced. A report draft or scratch-only training run must not be presented as completion of DINOv2-to-DGCNN distillation.
 
-| Member | Tasks and expected deliverables |
+### Baseline protocol and saved evidence
+
+| Item | Required record |
 |---|---|
-| Meltem | Lead the visual narrative. Prepare the architecture diagram, point-cloud demonstrations, feature visualizations, and qualitative model comparisons. |
-| Nick | Prepare the dataset/correspondence demonstrations and coordinate video assembly, editing, and final export. |
-| Minki | Prepare the teacher–student distillation explanation, feature-alignment diagrams, and principal pretraining findings. |
-| Sriram | Prepare quantitative results, comparison plots, training-cost summary, and the principal experimental conclusions. |
-| All | Agree on the storyboard, review the script, rehearse, verify reported results, and approve the completed video. |
+| Data and splits | Exact training/validation room lists, view IDs, class mapping, normalization, block/point sampling, ignored labels, and stable point IDs |
+| Separation | Validation rooms reserved from Areas 1–4 and 6; Area 5 held out for final testing; neither validation nor test rooms used for distillation or fine-tuning |
+| Teacher and correspondence | DINOv2-S configuration, frozen weights, feature shapes, geometry/visibility checks, aggregation rule, valid-point fraction, and cached-target location |
+| Student and losses | Actual DGCNN/head settings; masked cosine loss for distillation; cross-entropy for semantic fine-tuning |
+| Run provenance | Contributor, code commit, seed, dependency environment, hardware, actual commands, resolved configuration, and completed updates |
+| Distillation | Loss log/curve and pretrained student checkpoint; explicitly document zero-match batches and failed attempts |
+| Fine-tuning | Training/validation logs, loss curve, checkpoint selected by validation mIoU, and selected epoch/update |
+| Evaluation | mIoU, per-class IoU, overall accuracy, confusion matrix, evaluation coverage, and absent-class policy |
+| Figures | An identified correspondence example and validation prediction/ground-truth example, with links to source runs and data samples |
 
-**Suggested five-minute structure:**
+Count each evaluated original point once. If blocks overlap, merge predictions by point ID before calculating the confusion matrix. If the pilot evaluates only a fixed point sample, document the sampling and coverage and label the metrics accordingly. Do not present sample-level or incomplete-class metrics as full-dataset benchmark scores.
 
-| Segment | Duration |
-|---|---:|
-| Problem and research question | 40 seconds |
-| Dataset and 2D-to-3D correspondence | 45 seconds |
-| Student architecture and distillation | 75 seconds |
-| Experiments and quantitative results | 90 seconds |
-| Visual analysis, limitations, and conclusions | 50 seconds |
-| **Total** | **5 minutes** |
+No measured results were supplied with this documentation update. Confirm existing artifacts before marking tasks complete; do not infer completion from previous planned dates.
 
-**Submission:** Video through the course Google Form. An updated report may also be submitted.
+### Report structure and checklist
 
----
+Suggested structure within 4–5 pages:
 
-### 9. 🔴 Peer-Review Weekend
-**December 5–6, 2026**
+1. **Problem, motivation, and objective:** Explain indoor point labeling for non-experts and the motivation for transferring pretrained image features. State the midterm objective as reproducing the shared distilled baseline.
+2. **Related work:** Connect DGCNN to the student and mIoU, DINOv2 to the teacher, DINO in the Room to the transfer pipeline, and Stanford 2D-3D-S/S3DIS to the data.
+3. **Data and method:** Describe actual splits/preparation, model inputs/outputs, teacher targets, distillation and fine-tuning losses, and evaluation. Use an architecture diagram or table if space permits.
+4. **Implementation and initial evidence:** Explain initial attempts/configurations, corrections, completed stages, our curves/metrics, and representative outputs. Distinguish a pilot from a full reproduction and label unfinished stages.
+5. **Discussion and next steps:** Describe actual risks and blockers, two or three concrete next steps, member contributions, and the repository link. Individual research questions are deferred until after the midterm.
 
-**All peer questions must be answered by December 6, 11:59 PM ET.**
+- [ ] The problem, motivation, and at least one objective are clear.
+- [ ] The DINOv2-to-DGCNN baseline is implemented and explained using actual model details.
+- [ ] Data sources, preparation, room splits, losses, and evaluation are documented.
+- [ ] At least one cited paper explicitly supports the baseline or metric; at least 2–3 relevant works are cited overall.
+- [ ] Initial attempts/configurations and changes or lessons are recorded.
+- [ ] Own baseline outputs, logs, or plots establish reproduction progress; initial numerical results are included where available.
+- [ ] Completed distillation, fine-tuning, and evaluation stages have identifiable artifacts; missing stages are explicitly reported.
+- [ ] Challenges, risks, and two or three specific next steps are stated.
+- [ ] Actual contributions, citations, and the GitHub link are included.
+- [ ] The report and repository documents agree on scope and evidence.
 
-| Member | Tasks and expected deliverables |
+Suggested next steps: finish any incomplete baseline stage; consolidate a reproducible baseline and analyze its limitations; define each member's research question and evaluation plan after the midterm.
+
+## After the midterm: individual research questions
+
+The shared baseline is the starting point for subsequent studies. Each member owns an individual research question, to be defined after reviewing the midterm evidence. No specific question or improvement is assigned in advance.
+
+| Owner | Post-midterm responsibility |
 |---|---|
-| Meltem | Complete assigned reviews and address questions about DGCNN, learned representations, and visual analysis. |
-| Nick | Complete assigned reviews and address questions about the dataset, preprocessing, and 2D-to-3D correspondence. |
-| Minki | Complete assigned reviews and address questions about teacher features, distillation, and extensions. |
-| Sriram | Complete assigned reviews, track incoming Piazza questions, and address questions about the experiments and evaluation. |
-| All | Ensure every question on the project's Piazza thread receives a clear response before the deadline. |
+| Meltem | Define and document an individual RQ; implement its study; contribute results and analysis to the shared report and presentation |
+| Nick | Define and document an individual RQ; implement its study; contribute results and analysis to the shared report and presentation |
+| Minki | Define and document an individual RQ; implement its study; contribute results and analysis to the shared report and presentation |
+| Sriram | Define and document an individual RQ; implement its study; contribute results and analysis to the shared report and presentation |
+| All | Agree on feasible scope and shared evaluation conventions; maintain a reproducible baseline; integrate findings and account for compute use |
 
-Each member is individually responsible for completing assigned peer reviews.
+For each RQ, record the question, hypothesis, baseline comparison, controlled variables, data/splits, primary metric, compute scope, owner, and evidence needed to answer it. Earlier ideas such as scratch-versus-distilled comparisons or label-budget studies may be considered then; they are not an already committed experiment matrix.
 
----
+## Video presentation
 
-### 10. 🔴 Final Report
-**December 9, 2026, 11:59 PM ET**
+**Course deadline: December 4, 2026, 6:00 PM ET. Maximum length: five minutes.**
 
-🟡 **Internal milestones:** November 30 complete first draft; December 7 final team review.
-
-| Member | Writing and final deliverables |
+| Owner | Deliverable |
 |---|---|
-| Meltem | Model architecture, EdgeConv implementation, visualization methodology, comparative feature analysis, and qualitative-results figures. |
-| Nick | Dataset, preprocessing, correspondence methodology, data-quality analysis, limitations, and coordination of the final Overleaf document. |
-| Minki | DINOv2 teacher, distillation formulation, pretraining experiments, distilled-model results, and any completed teacher/view ablations. |
-| Sriram | Experimental protocol, baseline results, quantitative comparisons, learning curves, evaluation tables, computational costs, and reproducibility details. |
-| All | Collaboratively develop the introduction, related work, discussion, conclusions, and future directions. Review the complete report, verify claims and citations, document individual contributions, and approve the final submission. |
+| Meltem | Model and prediction visuals; explanation of own RQ findings |
+| Nick | Dataset/correspondence visuals, video assembly, and explanation of own RQ findings |
+| Minki | Teacher/distillation explanation and own RQ findings |
+| Sriram | Baseline/evaluation summary, quantitative figures, and own RQ findings |
+| All | Select the main findings, write/review the script, rehearse, verify claims, and submit through the course Google Form |
 
-**Final evidence checklist:**
+Present the problem, shared baseline, individual investigations, strongest evidence, and limitations within the five-minute limit.
 
-- Reproducible supervised DGCNN baseline.
-- Documented D-DITR-inspired distillation implementation.
-- Controlled comparison across both annotation budgets.
-- Training/validation curves, mIoU, and per-class results.
-- Error and failure-case analysis.
-- Sensitivity or ablation analysis.
-- Clearly labeled 3D and learned-feature visualizations.
-- Reproducibility instructions, GitHub contributions, and limitations.
+## Peer review
 
-**Submission:** Final report through Canvas. Optional teammate contribution forms are also due.
+**Course activity: December 5–6, 2026. Responses due December 6, 11:59 PM ET.**
+
+Each member completes their assigned peer reviews and answers questions about their work. Meltem covers model details, Nick data/correspondence, Minki teacher/distillation, and Sriram evaluation and experiment records. All members are responsible for ensuring every project question receives a response.
+
+## Final report
+
+**Course deadline: December 9, 2026, 11:59 PM ET.**
+
+| Owner | Writing and evidence responsibilities |
+|---|---|
+| Meltem | Shared model/visualization methods; own RQ methods, results, and limitations |
+| Nick | Shared dataset/correspondence methods; own RQ methods, results, and limitations; coordinate the report document |
+| Minki | Shared teacher/distillation methods; own RQ methods, results, and limitations |
+| Sriram | Shared training/evaluation protocol and baseline results; own RQ methods, results, and limitations; reproduction records |
+| All | Introduction, related work, synthesis, discussion, conclusions, actual contribution breakdown, and final review/submission |
+
+Include the reproducible shared baseline, evidence answering the agreed RQs, meaningful comparisons and failure analysis, and clear limits on conclusions. Submit through Canvas. Optional teammate contribution forms are also due.
+
+[Project repository](https://github.com/meltemsahinozkoc/pix2point)
