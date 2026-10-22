@@ -54,7 +54,7 @@ def build_room_targets(xyz: np.ndarray, cameras: Iterable[tuple[np.ndarray, np.n
         if not len(idx):
             continue
         patch = pixel_to_patch(uv[idx], depth.shape, pre)
-        fmap = torch.from_numpy(np.ascontiguousarray(features[v])).to(dev, torch.float32)       # (C, G, G)
+        fmap = torch.from_numpy(np.array(features[v], dtype=np.float32)).to(dev)               # (C, G, G), copied off the mmap
         rows, cols = torch.from_numpy(patch[:, 0]).to(dev), torch.from_numpy(patch[:, 1]).to(dev)
         z_pv = F.normalize(fmap[:, rows, cols].T, dim=1, eps=EPS)                                  # (M, C)
         tidx = torch.from_numpy(idx).to(dev)
