@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
-NAS_ROOT = Path("/home/nas3/user/wooseok/DB")
+# Servers without the team NAS mount set PIX2POINT_NAS_ROOT to their dataset store.
+NAS_ROOT = Path(os.environ.get("PIX2POINT_NAS_ROOT", "/home/nas3/user/wooseok/DB"))
 DATA_ROOT = NAS_ROOT / "S3DIS/Stanford3dDataset_v1.2"
 CACHE_ROOT = NAS_ROOT / "S3DIS/pix2point-cache"
 

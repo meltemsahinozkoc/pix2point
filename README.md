@@ -41,6 +41,7 @@ results do not establish a distillation result or publication novelty.
 3. [Experiment protocol](docs/graph_robustness_protocol.md): fixed settings and controls.
 4. [Runbook](docs/friday_baseline_runbook.md): environment and reproduction commands.
 5. [Verification](docs/setup_verification.md): implementation and completed-result checks.
+6. [Distillation runbook](docs/distillation_runbook.md): DINOv2-S → DGCNN distillation baseline (code, commands, status).
 
 ## Graph policies
 
