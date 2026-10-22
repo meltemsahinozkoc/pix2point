@@ -21,6 +21,7 @@ from torch import nn
 from baseline.common import sha256, write_json
 
 HUB_REPO = "facebookresearch/dinov2"
+HUB_REF = "main"
 HUB_MODEL = "dinov2_vits14"
 FEATURE_DIM = 384
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -75,7 +76,9 @@ class DinoV2Teacher(nn.Module):
 
     def __init__(self, backbone: nn.Module | None = None, pre: Preprocess = Preprocess(), amp: bool = True):
         super().__init__()
-        self.backbone = backbone if backbone is not None else torch.hub.load(HUB_REPO, HUB_MODEL)
+        # A pinned ref and skip_validation let a pre-filled hub cache load without network access.
+        self.backbone = backbone if backbone is not None else torch.hub.load(
+            f"{HUB_REPO}:{HUB_REF}", HUB_MODEL, trust_repo=True, skip_validation=True)
         self.pre, self.amp = pre, amp
         self.backbone.requires_grad_(False)
         self.backbone.eval()
@@ -98,11 +101,15 @@ class DinoV2Teacher(nn.Module):
 
 
 def teacher_metadata(teacher: DinoV2Teacher) -> dict:
-    meta = {"hub_repo": HUB_REPO, "hub_model": HUB_MODEL, "feature_dim": FEATURE_DIM,
+    meta = {"hub_repo": HUB_REPO, "hub_ref": HUB_REF, "hub_model": HUB_MODEL, "feature_dim": FEATURE_DIM,
             "tokens": "x_norm_patchtokens only (CLS/register tokens excluded)",
             "preprocess": teacher.pre.to_dict(), "amp_fp16": teacher.amp, "frozen": True, "mode": "eval",
             "cache_dtype": "float16", "torch": torch.__version__}
-    weights = Path(torch.hub.get_dir()) / "checkpoints" / f"{HUB_MODEL}_pretrain.pth"
+    hub = Path(torch.hub.get_dir())
+    commit = hub / f"{HUB_REPO.replace('/', '_')}_{HUB_REF}" / ".source_commit"  # written when the cache is filled by hand
+    if commit.is_file():
+        meta["hub_code_commit"] = commit.read_text().strip()
+    weights = hub / "checkpoints" / f"{HUB_MODEL}_pretrain.pth"
     if weights.is_file():
         meta["weights_path"] = str(weights)
         meta["weights_sha256"] = sha256(weights)
