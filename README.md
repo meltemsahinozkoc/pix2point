@@ -34,13 +34,22 @@ together to appearance changes, and whether DINOv2 distillation changes that
 response. Feature–graph compatibility is a hypothesis to test. These scratch
 results do not establish a distillation result or publication novelty.
 
+## Official DITR baseline
+
+The [official PTv3 / D-DITR baseline](docs/ditr_baseline.md) passed real-data
+and multi-GPU readiness checks. Full S3DIS fine-tuning started on October 23,
+using the authors' released distilled checkpoint and Pointcept S3DIS data.
+This is separate from the completed DGCNN pilot. The setup page records
+what has been verified and whether a new baseline score is available.
+
 ## Read in this order
 
-1. [Results report](docs/results/2026-10-21/REPORT.md): findings, plots, interpretation, and limits.
-2. [Meeting notes](docs/nick_meeting_proposal.md): motivation and a short meeting introduction.
-3. [Experiment protocol](docs/graph_robustness_protocol.md): fixed settings and controls.
-4. [Runbook](docs/friday_baseline_runbook.md): environment and reproduction commands.
-5. [Verification](docs/setup_verification.md): implementation and completed-result checks.
+1. [Official DITR baseline](docs/ditr_baseline.md): current setup, execution status, and evaluation protocol.
+2. [Results report](docs/results/2026-10-21/REPORT.md): findings, plots, interpretation, and limits.
+3. [Meeting notes](docs/nick_meeting_proposal.md): motivation and a short meeting introduction.
+4. [Experiment protocol](docs/graph_robustness_protocol.md): fixed settings and controls.
+5. [Runbook](docs/friday_baseline_runbook.md): environment and reproduction commands.
+6. [Verification](docs/setup_verification.md): implementation and completed-result checks.
 
 ## Graph policies
 
@@ -64,7 +73,7 @@ point-to-pixel/view assignments; it needs a separate experiment.
 - Passed 73 tests and completed ten 3,000-update training runs: nine matched
   25% room-budget models and one 100% dynamic control at seed 0.
 - Verified all 53 full-validation endpoints: 42 rooms, 39,241,568 raw points,
-  13 classes, and exact checkpoint pairing. Area 5 remains untouched.
+  13 classes, and exact checkpoint pairing. The DGCNN pilot did not use Area 5.
 - Stored datasets and preprocessing caches under `/home/nas3/user/wooseok/DB`.
   Active experiment configs are in `configs_exp/nick-baseline/`.
 
@@ -75,8 +84,9 @@ from a frozen DINOv2-S teacher to a lightweight DGCNN student. The overall
 pipeline is scratch training, feature-distillation pretraining, and supervised
 segmentation fine-tuning. Inference uses XYZRGB without the teacher.
 
-Training uses S3DIS Areas 1–4 and 6, with complete rooms reserved for
-validation. Area 5 is the final test set. The 25% room budget contains
+The DGCNN pilot uses S3DIS Areas 1–4 and 6, with complete rooms reserved
+for validation. The official PTv3 baseline instead follows the standard Area 5
+evaluation protocol described in its setup guide. The 25% room budget contains
 41 rooms and 31.2% of training raw points. Distillation needs registered
 Stanford 2D-3D-S images and remains a separate deliverable. The graph policies
 retain the per-point embedding interface for that work.

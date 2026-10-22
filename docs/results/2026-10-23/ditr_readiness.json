@@ -1,0 +1,311 @@
+{
+  "recorded_at_utc": "2026-10-22T19:55:31.108760+00:00",
+  "status": "READINESS_PASS_FULL_BASELINE_STARTED",
+  "benchmark_metrics": null,
+  "published_numbers_are_not_our_results": true,
+  "upstream": {
+    "url": "https://github.com/RWTHVision/ditr",
+    "commit": "f66d1dadb82e97ded7750567a043e4783305b01c",
+    "path": "/home/wooseok/project/IDL_Proj/ditr"
+  },
+  "config_sha256": "cd88bef576a0677c66a3e412f66202e1d375ad25f312e237a765f653cf5f8921",
+  "environment": {
+    "status": "IMPORT_AND_CONFIG_CHECKS_PASS",
+    "verified_at": "2026-10-22T19:39:50.638261+00:00",
+    "python": "3.11.14",
+    "torch": "2.4.1+cu124",
+    "torch_cuda": "12.4",
+    "build_toolkit": "12.6",
+    "flash_attn": "2.6.3",
+    "spconv": "2.3.6",
+    "pointops": "1.0",
+    "environment": "/home/wooseok/project/IDL_Proj/ditr/.venv311",
+    "official_uv_lock_unchanged": true,
+    "installer_exit_code": 0,
+    "imports": [
+      "torch",
+      "flash_attn",
+      "spconv",
+      "pointops",
+      "pointcept.models",
+      "pointcept.utils.config"
+    ],
+    "config_verification": {
+      "both_thin_overlays_parse": true,
+      "finetune_model_optimizer_scheduler_equal_official": true,
+      "all_train_val_test_fields_except_data_root_equal_official": true,
+      "finetune_epoch_eval_epoch_batch": [
+        300,
+        30,
+        12
+      ],
+      "scratch_epoch_eval_epoch": [
+        3000,
+        100
+      ]
+    },
+    "existing_dgcnn_environment_changed": false
+  },
+  "dataset": {
+    "totals": {
+      "rooms": 272,
+      "points": 273546487,
+      "files": 1360,
+      "array_file_bytes": 8480115177
+    },
+    "areas": {
+      "Area_1": {
+        "rooms": 44,
+        "points": 44026810,
+        "files": 220,
+        "array_file_bytes": 1364859270
+      },
+      "Area_2": {
+        "rooms": 40,
+        "points": 47315372,
+        "files": 200,
+        "array_file_bytes": 1466802132
+      },
+      "Area_3": {
+        "rooms": 23,
+        "points": 18662173,
+        "files": 115,
+        "array_file_bytes": 578542083
+      },
+      "Area_4": {
+        "rooms": 49,
+        "points": 43470014,
+        "files": 245,
+        "array_file_bytes": 1347601794
+      },
+      "Area_5": {
+        "rooms": 68,
+        "points": 78719063,
+        "files": 340,
+        "array_file_bytes": 2440334473
+      },
+      "Area_6": {
+        "rooms": 48,
+        "points": 41353055,
+        "files": 240,
+        "array_file_bytes": 1281975425
+      }
+    },
+    "header_inventory": {
+      "all_1360_asset_headers_match_expected_schema": true,
+      "same_point_dimension_across_five_assets_per_room": true,
+      "schema_errors": [],
+      "unexpected_paths": [],
+      "raw_room_names_missing_from_processed": [],
+      "processed_room_names_absent_from_raw": [],
+      "elapsed_seconds_including_sampling_and_initial_zero_angle_probe": 100.137
+    },
+    "verification_scope": {
+      "all_room_asset_headers_checked": true,
+      "full_dataset_value_scan": false,
+      "value_checks": "4096 evenly spaced point indices in Area_1/conferenceRoom_1 only; all five fields sampled.",
+      "alignment_checks": "1024 points in one nonzero-angle room, Area_1/hallway_5. Source room bounding-box center was computed from that room raw XYZ cache.",
+      "limitations": [
+        "Finite values, label ranges and normal norms were sampled; these properties were not checked for every dataset point.",
+        "Exact geometric alignment was checked on one room and 1024 point correspondences, not on all rooms.",
+        "All 204 existing non-Area5 cache room point counts were compared; there is no existing Area5 pix2point cache comparison.",
+        "This record does not attest to training, model inference, checkpoint loading or metric evaluation."
+      ]
+    }
+  },
+  "gpu_readiness": {
+    "purpose": "readiness, not benchmark",
+    "config": "/home/wooseok/project/IDL_Proj/pix2point/configs_exp/ditr-baseline/s3dis-dditr-finetune.py",
+    "config_sha256": "cd88bef576a0677c66a3e412f66202e1d375ad25f312e237a765f653cf5f8921",
+    "torch": "2.4.1+cu124",
+    "cuda": "12.4",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "checkpoint_load": {
+      "backbone_entries": 880,
+      "all_tensors_equal": true,
+      "missing": [
+        "seg_head.weight",
+        "seg_head.bias"
+      ],
+      "unexpected": [
+        "proj.weight",
+        "proj.bias"
+      ],
+      "parameters": 46223565
+    },
+    "small_real_train": {
+      "sample_points": [
+        8192
+      ],
+      "total_points": 8192,
+      "loss": 3.4827725887298584,
+      "active_gradients": 449,
+      "gradients_finite": true,
+      "backbone_and_head_nonzero": true,
+      "optimizer_changed_head": true,
+      "amp_overflow_backoffs": 1,
+      "seconds": 1.7032244990114123,
+      "peak_allocated_bytes": 960485376
+    },
+    "train_capacity_rooms": [
+      "/home/nas3/user/wooseok/DB/DITR/processed/s3dis/Area_2/auditorium_2",
+      "/home/nas3/user/wooseok/DB/DITR/processed/s3dis/Area_2/auditorium_1",
+      "/home/nas3/user/wooseok/DB/DITR/processed/s3dis/Area_2/hallway_8",
+      "/home/nas3/user/wooseok/DB/DITR/processed/s3dis/Area_4/lobby_1"
+    ],
+    "capacity_real_train": {
+      "sample_points": [
+        204800,
+        204800,
+        204800,
+        204800
+      ],
+      "total_points": 819200,
+      "loss": 3.51774525642395,
+      "active_gradients": 449,
+      "gradients_finite": true,
+      "backbone_and_head_nonzero": true,
+      "optimizer_changed_head": true,
+      "amp_overflow_backoffs": 0,
+      "seconds": 0.672065670019947,
+      "peak_allocated_bytes": 16291509760
+    },
+    "validation_room_count": 68,
+    "validation_voxel_counts": [
+      263531,
+      489927,
+      383371,
+      846647,
+      301266,
+      200562,
+      200239,
+      322214,
+      186668,
+      326160,
+      1119249,
+      318177,
+      256823,
+      696190,
+      276172,
+      306907,
+      130539,
+      301941,
+      286854,
+      210851,
+      195180,
+      224236,
+      218520,
+      266916,
+      309946,
+      336907,
+      189451,
+      255964,
+      330225,
+      415958,
+      222390,
+      132122,
+      515553,
+      202633,
+      230138,
+      410981,
+      161431,
+      192149,
+      187531,
+      197476,
+      421910,
+      196884,
+      123439,
+      208015,
+      207499,
+      216550,
+      228364,
+      231748,
+      312638,
+      686235,
+      733829,
+      243976,
+      210268,
+      642081,
+      358694,
+      217556,
+      194416,
+      196279,
+      213418,
+      228693,
+      202395,
+      181989,
+      168047,
+      204537,
+      46478,
+      178424,
+      180560,
+      161663
+    ],
+    "largest_validation_room": "/home/nas3/user/wooseok/DB/DITR/processed/s3dis/Area_5/hallway_2",
+    "largest_validation_forward": {
+      "points": 1119249,
+      "logits_shape": [
+        1119249,
+        13
+      ],
+      "logits_finite": true,
+      "autocast": false,
+      "seconds": 0.6731908291112632,
+      "peak_allocated_bytes": 5640724992
+    },
+    "scale1p1_test_fragment": {
+      "points": 1323442,
+      "logits_shape": [
+        1323442,
+        13
+      ],
+      "logits_finite": true,
+      "autocast": false,
+      "seconds": 0.38380752492230386,
+      "peak_allocated_bytes": 6461944832
+    },
+    "status": "PASS",
+    "full_run_reset_required": true
+  },
+  "distributed_readiness": {
+    "world_size": 3,
+    "gpu_ids": [
+      0,
+      2,
+      3
+    ],
+    "batch_size": 12,
+    "training_iterations": 17,
+    "exit_code": 0,
+    "traceback_count": 0,
+    "cleanup_errors": 0,
+    "loss_first": 3.4685,
+    "loss_last": 1.9859,
+    "checkpoint_saved": true,
+    "note": "Readiness only. These weights were discarded for baseline initialization."
+  },
+  "full_run": {
+    "started_at": "2026-10-22T19:52:20.238462+00:00",
+    "run_id": "ditr-official-20261023__s3dis-dditr-finetune__419b671a78d4",
+    "protocol": {
+      "train_rooms": 204,
+      "evaluation_rooms": 68,
+      "dataset_passes": 300,
+      "cycles": 30,
+      "iterations_per_cycle": 170,
+      "training_iterations": 5100,
+      "total_batch": 12,
+      "gpus": 3,
+      "seed": 0
+    },
+    "save_path": "/home/nas3/user/wooseok/DB/DITR/runs/s3dis-dditr-ft-seed0",
+    "execution_caveats": [
+      "CUDA extensions built with local toolkit 12.6 against torch cu124",
+      "Three-GPU local BatchNorm groups are 4 samples",
+      "Upstream rolling validation pads 68 rooms to 69 entries on 3 GPUs; final tester deduplicates to 68 rooms"
+    ],
+    "report_after_success": "/home/nas3/user/wooseok/DB/DITR/runs/s3dis-dditr-ft-seed0/VERIFIED_REPORT.md",
+    "supervised_completion": true,
+    "automatic_chat_followup": false
+  }
+}
