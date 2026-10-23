@@ -251,3 +251,7 @@ each fine-tune 30 × ~5–6 min including full validation every epoch. Peak GPU 
 - Repeat both fine-tunes with more seeds (1, 2) to measure the variance of the gap.
 - Distil on more 2D-3D-S Areas (1, 2, 4, 6; Area 5 stays excluded) so the student sees more rooms.
 - Then consider the P2 items: view selection, bilinear or reliability-aware patch assignment.
+- Code review (2026-10-22) follow-up: `src/distillation` copies parts of `baseline.runner` (seeding and
+  torch-setting restore, cache hash check, block batching). Moving them into shared `baseline` helpers
+  would keep the scratch and distilled paths from drifting apart. This was left for team agreement,
+  because it changes the team's module.
