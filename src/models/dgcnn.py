@@ -1,4 +1,4 @@
-"""DGCNN (EdgeConv) for S3DIS semantic segmentation, in plain PyTorch (CPU / CUDA / MPS; no custom ops).
+"""DGCNN (EdgeConv) for S3DIS semantic segmentation.
 
 References
   [1] Wang et al., "Dynamic Graph CNN for Learning on Point Clouds", ACM TOG 2019 (arXiv:1801.07829).
@@ -59,7 +59,6 @@ def _cbr(cin: int, cout: int, dim: int) -> nn.Sequential:
 
 class DGCNNEncoder(nn.Module):
     """Per-point DGCNN features: (B, in_channels, N) -> (B, 256, N)."""
-
     out_dim = 256
 
     def __init__(self, in_channels: int = 6, k: int = 20, emb_dims: int = 1024, knn_channels: int = 3):
