@@ -1,6 +1,6 @@
 # Generate aligned DINOv2 features
 
-This package connects raw S3DIS point rows to registered Stanford2D3DS RGB views and saves teacher features that training can read directly. Keep raw data, model weights, and generated outputs on a shared data disk such as NAS.
+This package connects raw S3DIS point rows to registered Stanford2D3DS RGB views and saves teacher features that training can read directly. Keep raw data, model weights, and generated outputs under your chosen data directory.
 
 ## Install
 
@@ -8,18 +8,21 @@ Use Python 3.10 or newer and install PyTorch/torchvision for your CUDA environme
 
 ## Inputs
 
+Download links and the expected extracted layout are in the [README](../README.md#1-required-datasets).
+
 - Raw S3DIS annotations: `Stanford3dDataset_v1.2/Area_3/office_10/Annotations/*.txt`.
 - Registered Stanford2D3DS: `area_3/data/{rgb,depth,pose}`. XYZ comes from S3DIS, so the registered archive without XYZ is sufficient.
-- A writable NAS directory for room arrays, torch.hub weights, and aligned outputs.
+- A writable storage directory for room arrays, torch.hub weights, and aligned outputs.
 
-Set paths for your machine. Each output below belongs on NAS:
+Replace `/path/to/your/DB` with your own storage path:
 
 ```bash
-export S3DIS_RAW=/nas/datasets/Stanford3dDataset_v1.2
-export S3DIS_ROOM_CACHE=/nas/cache/s3dis/Area_3/office_10
-export STANFORD2D3DS_AREA3=/nas/datasets/Stanford2D3DS/raw/area_3
-export ALIGNED_OUTPUT=/nas/cache/aligned/Area_3/office_10
-export TORCH_HUB_DIR=/nas/cache/torch_hub
+export DB_ROOT=/path/to/your/DB
+export S3DIS_RAW="$DB_ROOT/S3DIS/Stanford3dDataset_v1.2"
+export STANFORD2D3DS_AREA3="$DB_ROOT/Stanford2D3DS/area_3"
+export S3DIS_ROOM_CACHE="$DB_ROOT/pix2point/room_arrays/Area_3/office_10"
+export ALIGNED_OUTPUT="$DB_ROOT/pix2point/teacher/Area_3/office_10"
+export TORCH_HUB_DIR="$DB_ROOT/torch_hub"
 
 python -m aligned_data prepare --raw-root "$S3DIS_RAW" \
   --room-id Area_3/office_10 --room-cache "$S3DIS_ROOM_CACHE"
@@ -81,7 +84,9 @@ The original [DINO in the Room](https://github.com/RWTHVision/ditr) files at rev
 ## Check the package
 
 ```bash
+export TMPDIR="$DB_ROOT/tmp/aligned-data-tests"
+mkdir -p "$TMPDIR"
 python -m unittest discover -s tests -v
 ```
 
-Tests cover geometry, depth visibility, image-edge rounding, annotation ordering, source identity, cache sampling, teacher aggregation, and the command-line stages. Test temporary files belong on NAS: set `TMPDIR` to your NAS test directory.
+Tests cover geometry, depth visibility, image-edge rounding, annotation ordering, source identity, cache sampling, teacher aggregation, and the command-line stages. The command above keeps test temporary files under your chosen data directory.
