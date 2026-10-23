@@ -112,9 +112,9 @@ def main():
         keep = keep[rng.permutation(len(keep))[:300_000]]
         keep = keep[np.argsort(xyz[keep, 2])]
         fig, ax = plt.subplots(1, 2, figsize=(14, 7))
-        ax[0].scatter(xyz[keep, 0], xyz[keep, 1], c=np.asarray(room.rgb)[keep] / 255., s=0.3, marker=".", linewidths=0)
+        ax[0].scatter(xyz[keep, 0], xyz[keep, 1], c=np.asarray(room.rgb)[keep] / 255., s=1.5, marker=".", linewidths=0)
         ax[0].set_title("S3DIS point colours", fontsize=22)
-        ax[1].scatter(xyz[keep, 0], xyz[keep, 1], c=colour[keep], s=0.3, marker=".", linewidths=0)
+        ax[1].scatter(xyz[keep, 0], xyz[keep, 1], c=colour[keep], s=1.5, marker=".", linewidths=0)
         ax[1].set_title("teacher target PCA (grey = no valid view)", fontsize=22)
         for a in ax:
             a.set_aspect("equal")

@@ -95,7 +95,7 @@ def main():
             fig, ax = plt.subplots(1, 3, figsize=(18, 6.5))
             for a, colours, title in zip(ax, (d["rgb"][keep], PALETTE[labels[keep]], PALETTE[pred[keep]]),
                                          ("input RGB", "ground truth", f"{name} prediction")):
-                a.scatter(xyz[keep, 0], xyz[keep, 1], c=colours / 255., s=0.3, marker=".", linewidths=0)
+                a.scatter(xyz[keep, 0], xyz[keep, 1], c=colours / 255., s=1.5, marker=".", linewidths=0)
                 a.set_title(title, fontsize=22)
                 a.set_aspect("equal")
                 a.axis("off")
