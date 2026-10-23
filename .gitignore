@@ -14,3 +14,21 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+
+# Generated artifacts stay outside Git
+.agent_reports/
+.claude_reports/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+*.npy
+*.npz
+*.pth
+*.pt
+# Public preprocessing source and examples
+!src/aligned_data/
+!src/aligned_data/**
+!configs/aligned_data/
+!configs/aligned_data/**

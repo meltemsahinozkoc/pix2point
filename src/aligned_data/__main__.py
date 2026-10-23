@@ -1,0 +1,58 @@
+"""Command-line entry point for reusable aligned data generation."""
+import argparse
+import json
+from pathlib import Path
+
+from .cache import export_room_targets
+from .config import load_config
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Generate registered 2D-to-3D DINOv2-S targets")
+    commands = parser.add_subparsers(dest="command", required=True)
+    prepare = commands.add_parser("prepare", help="Prepare one raw S3DIS annotation room")
+    prepare.add_argument("--raw-root", required=True)
+    prepare.add_argument("--room-id", required=True)
+    prepare.add_argument("--room-cache", required=True, help="Exact output room directory")
+    for name, help_text in (
+            ("geometry", "Project raw points and save visible pixel correspondences"),
+            ("features", "Read saved geometry and build frozen teacher targets"),
+            ("build", "Run geometry and features")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--config", required=True)
+    verify = commands.add_parser("verify", help="Check source identity, arrays, and feature aggregation")
+    verify.add_argument("--cache-root", required=True)
+    verify.add_argument("--room-cache", required=True)
+    verify.add_argument("--sample-points", type=int, default=128)
+    export = commands.add_parser("export-targets", help="Export sparse NPZ targets for the team loader")
+    export.add_argument("--cache-root", required=True)
+    export.add_argument("--room-cache", required=True)
+    export.add_argument("--output", required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "prepare":
+            from .rooms import prepare_room
+            prepare_room(args.raw_root, args.room_id, args.room_cache)
+            result = dict(status="COMPLETE", room_id=args.room_id, room_cache=str(Path(args.room_cache).resolve()))
+        elif args.command == "verify":
+            from .verify import verify_cache
+            result = verify_cache(args.cache_root, args.room_cache, sample_points=args.sample_points)
+        elif args.command == "export-targets":
+            result = export_room_targets(args.cache_root, args.room_cache, args.output)
+        else:
+            from .pipeline import build, build_features, build_geometry
+            config = load_config(args.config)
+            function = {"geometry": build_geometry, "features": build_features, "build": build}[args.command]
+            metadata = function(config)
+            result = dict(status=metadata["status"], room_id=metadata["room_id"],
+                          output_root=config["output_root"], num_points=metadata["num_points"])
+            if "coverage" in metadata:
+                result["coverage"] = metadata["coverage"]
+    except (ValueError, FileNotFoundError, FileExistsError, PermissionError) as error:
+        parser.exit(2, f"aligned_data: {error}\n")
+    print(json.dumps(result, indent=2))
+    return result
+
+
+if __name__ == "__main__":
+    main()

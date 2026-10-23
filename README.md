@@ -4,6 +4,10 @@
 
 11-785 Introduction to Deep Learning, Carnegie Mellon University, Fall 2026
 
+## Generate aligned data
+
+The preprocessing package prepares stable point IDs, projects registered views, and builds frozen DINOv2-S feature caches. See [the setup and cache guide](docs/aligned_data_generation.md) for commands and the Python reader. Dataset files, model weights, and generated caches are stored outside Git.
+
 ## Project direction
 
 Can pretrained 2D visual representations help a 3D model label indoor point clouds? We study semantic segmentation: assigning each point a class such as wall, floor, chair, or table.
