@@ -1,0 +1,39 @@
+{
+  "init": {
+    "distill_config": {
+      "areas": [
+        "Area_3"
+      ],
+      "batch_size": 4,
+      "block_size": 1.5,
+      "cache_root": "/home/work/minki/pix2point_data/S3DIS/pix2point-cache",
+      "device": "cuda",
+      "emb_dims": 1024,
+      "epochs": 30,
+      "graph_mode": "dynamic",
+      "k": 20,
+      "kind": "REAL_DISTILL",
+      "lr": 0.001,
+      "monitor_split": "val",
+      "num_points": 1024,
+      "output_dir": "runs/distill-area3-seed0",
+      "seed": 0,
+      "split_seed": 0,
+      "steps_per_epoch": 100,
+      "target_root": "/home/work/minki/pix2point_data/Stanford2D3DS/teacher-targets/dinov2_vits14_518_mean_direct_tol0.1",
+      "teacher_dim": 384,
+      "train_split": "train_pool",
+      "val_fraction": 0.2,
+      "voxel_size": 0.02
+    },
+    "distill_epoch": 30,
+    "init_encoder": "/home/work/minki/pix2point/runs/distill-area3-seed0/encoder.pt",
+    "init_encoder_sha256": "78913bf92c24c582c6cc661714c4045e3faa9b9d63c48795651ccf02f515cba3",
+    "loaded_tensors": 48
+  },
+  "kind": "REAL_FINETUNE",
+  "mode": "eval",
+  "params": 983181,
+  "split": "val",
+  "status": "complete"
+}

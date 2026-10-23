@@ -1,0 +1,7 @@
+# server: KT2 /home/work/minki/pix2point (shared NFS); sha256  path
+8f9cd20287265fad1a058cd0b2d2d3907d4acc7e3c4404d0d07eb05bd0644b45  /home/work/minki/pix2point/runs/distill-area3-seed0/last.pt
+78913bf92c24c582c6cc661714c4045e3faa9b9d63c48795651ccf02f515cba3  /home/work/minki/pix2point/runs/distill-area3-seed0/encoder.pt
+66217fcc5873631080f0e6ace4f489be96b682637e62096c8a601368628fe5e5  /home/work/minki/pix2point/runs/finetune-distilled-area3-25-seed0/best.pt
+f87f5e5619949a17cf162dd2d5ce92dfebbeae97a27f8ea13fba1695b14436f7  /home/work/minki/pix2point/runs/finetune-distilled-area3-25-seed0/last.pt
+7c50443cd1c47521d5225f669b28f5fdf300dab0e0f37fd809ecdb6da90b214b  /home/work/minki/pix2point/runs/finetune-scratch-25-seed0/best.pt
+c5bc0d26dfc72a7f016ad52d863a5263b3521d909795e6cf128ff0afb08cc398  /home/work/minki/pix2point/runs/finetune-scratch-25-seed0/last.pt

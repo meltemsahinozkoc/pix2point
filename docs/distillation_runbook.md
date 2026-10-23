@@ -28,7 +28,8 @@ Inference uses XYZRGB only. The teacher, the images and the projection head are 
 | Teacher targets (real) | Done: 21 rooms, 18,460,337 points, 94.0% valid; recomputation and reprojection checks pass |
 | Distillation (real) | Done: `runs/distill-area3-seed0`, 3,000 updates; cosine 0.630 → 0.827 (train blocks), 0.696 → 0.739 (held-out val rooms) |
 | Fine-tuning, scratch control (real) | Done: `runs/finetune-scratch-25-seed0`, best val mIoU 39.64% (epoch 23/30) |
-| Fine-tuning, distilled init (real) | Running at the time of writing: `runs/finetune-distilled-area3-25-seed0`. Interim best val mIoU 40.55% (epoch 7, from the first 10 epochs) |
+| Fine-tuning, distilled init (real) | Done: `runs/finetune-distilled-area3-25-seed0`, best val mIoU 44.19% (epoch 29/30). Separate eval-only rerun of `best.pt` reproduces 0.441910 exactly |
+| Results package | `docs/results/2026-10-22-distill-pilot/` (configs, provenance, logs, metrics, figures, checkpoint SHA256). Checkpoints stay on KT2 |
 
 ## What was added
 
@@ -197,10 +198,46 @@ that are already cached, and they never overwrite.
 | Points / k / graph | 1024 / 20 / dynamic | 1024 / 20 / dynamic |
 | Seed | 0 | 0 |
 
+## Pilot results (Area 3 distillation, 25% labels, seed 0)
+
+All numbers are computed over the 42 validation rooms (39,241,568 raw points, every point counted once).
+Area 5 was not used. Files are in `docs/results/2026-10-22-distill-pilot/`.
+
+| | Scratch control | Distilled init |
+|---|---:|---:|
+| Best val mIoU (epoch) | 39.64% (23) | **44.19% (29)** |
+| Point accuracy at best epoch | 74.18% | 76.00% |
+| Mean val mIoU, all 30 epochs | 32.41% | 38.48% |
+| Mean val mIoU, epochs 21–30 | 36.14% | 39.37% |
+| Epochs where this run is higher | 1 / 30 | 29 / 30 |
+| val mIoU at epoch 1 / 30 | 18.29% / 35.66% | 33.64% / 37.01% |
+| Train loss at epoch 1 / 30 | 1.258 / 0.409 | 1.017 / 0.330 |
+
+Per-class IoU at the best epoch (distilled / scratch): ceiling 93.68 / 89.47, floor 95.16 / 89.04,
+wall 65.84 / 63.34, beam 40.62 / 17.67, column 2.74 / 0.90, window 33.08 / 30.26, door 60.19 / 56.13,
+table 46.09 / 43.25, chair 38.67 / 37.86, sofa 0.14 / 0.14, bookcase 25.23 / 23.71, board 31.78 / 22.53,
+clutter 41.27 / 41.01.
+
+Distillation itself: masked cosine loss 0.370 → 0.173 over 3,000 updates. Mean cosine to the teacher
+rose from 0.630 to 0.827 on training blocks. On every point of the 5 held-out Area 3 validation rooms
+it went from 0.696 to 0.739, and stayed between 0.70 and 0.74 from epoch 5 on.
+
+Figures: `report/finetune_curves.png`, `report/distill_curves.png`, `report/pred_*.png` (GT vs
+prediction top views of Area_1/hallway_2 and Area_1/office_10), `targets/targets_pca_Area_3_office_3.png`,
+`registration/*.jpg`.
+
+Validation mIoU moves by up to about 5 points from epoch to epoch in both runs, so the best-epoch
+numbers carry selection noise. The per-epoch comparison (29 of 30 epochs higher, +3.2 points over the
+last 10) is the more robust signal. It is still one seed and one distillation Area.
+
+Runtime on KT2 (A100 shared with other jobs): features 13 min, targets about 10 min, distillation 87 min,
+each fine-tune 30 × ~5–6 min including full validation every epoch. Peak GPU memory per process
+1.1–3.8 GB.
+
 ## Known limitations
 
-- The pilot distils only on Area 3, so it is a working baseline and not a tuned method. One seed shows
-  only that the pipeline works, not that distillation helps.
+- The pilot distils only on Area 3 and uses one seed. It shows that the pipeline works and that
+  distilled initialisation helped in this run; it does not establish the size of the effect.
 - Candidate views are restricted to the point's own room. Points seen only through doors from other rooms
   get no target.
 - Direct patch assignment at a 37×37 grid gives each patch about 29×29 original pixels, so thin
@@ -211,5 +248,6 @@ that are already cached, and they never overwrite.
 
 ## Remaining work
 
-Run the real-data pilot (steps 0–6), fill this file's Status table with the actual run directories and
-numbers, then decide on more Areas, seeds and P2 extensions.
+- Repeat both fine-tunes with more seeds (1, 2) to measure the variance of the gap.
+- Distil on more 2D-3D-S Areas (1, 2, 4, 6; Area 5 stays excluded) so the student sees more rooms.
+- Then consider the P2 items: view selection, bilinear or reliability-aware patch assignment.
