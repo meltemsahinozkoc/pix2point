@@ -34,37 +34,6 @@ Source room arrays contain `xyz.npy` (float64), `rgb.npy` (uint8), `labels.npy` 
 
 The all-Area3 index includes all 23 rooms. Each `VERIFIED` entry identifies the source arrays and teacher cache; `NO_REGISTERED_VIEWS` identifies `hallway_5` and `storage_2`. All rooms are prepared independently of the training split.
 
-## Single-room commands and custom paths
-
-Use these commands for a subset or a storage layout different from the all-Area3 default:
-
-```bash
-export DB_ROOT=/path/to/your/DB
-export PYTHON=python3  # use the same environment as setup
-export S3DIS_RAW="$DB_ROOT/S3DIS/Stanford3dDataset_v1.2"
-export STANFORD2D3DS_AREA3="$DB_ROOT/Stanford2D3DS/area_3"
-export S3DIS_ROOM_CACHE="$DB_ROOT/pix2point/room_arrays/Area_3/office_10"
-export ALIGNED_OUTPUT="$DB_ROOT/pix2point/teacher/Area_3/office_10"
-export TORCH_HUB_DIR="$DB_ROOT/torch_hub"
-
-"$PYTHON" -m aligned_data prepare --raw-root "$S3DIS_RAW" \
-  --room-id Area_3/office_10 --room-cache "$S3DIS_ROOM_CACHE"
-"$PYTHON" -m aligned_data build --config configs/aligned_data/office10.json
-"$PYTHON" -m aligned_data verify --cache-root "$ALIGNED_OUTPUT" \
-  --room-cache "$S3DIS_ROOM_CACHE"
-```
-
-Copy [the config](../configs/aligned_data/office10.json) and change `room_id` and paths for another room. Paths expand environment variables and `~`; relative paths use the config directory. Set `device` in the config to select a GPU. If you explicitly supply `split_path`, the room must belong to its training pool and be absent from validation/test.
-
-To separate the two expensive stages:
-
-```bash
-"$PYTHON" -m aligned_data geometry --config configs/aligned_data/office10.json
-"$PYTHON" -m aligned_data features --config configs/aligned_data/office10.json
-```
-
-Raw annotation preparation currently supports Area 3.
-
 ## Reruns and sharing
 
 The all-Area3 command checks complete inputs before generating outputs. It accepts completed compatible stages and rejects source/config mismatches or unfinished artifacts without deleting them. Existing verification reports are preserved on a successful reuse. A second batch using the same output directory is rejected while one is running. Only a fully verified batch replaces `index.json`.
@@ -87,6 +56,7 @@ The checked environment is Python 3.11, PyTorch 2.4.1, torchvision 0.19.1, and C
 ## Package checks
 
 ```bash
+export PYTHON=python3  # use the same environment as setup
 export TMPDIR="$DB_ROOT/tmp/aligned-data-tests"
 mkdir -p "$TMPDIR"
 "$PYTHON" -m unittest discover -s tests -v

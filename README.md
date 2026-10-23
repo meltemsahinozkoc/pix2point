@@ -66,7 +66,7 @@ Outputs:
 | `pix2point/teacher/Area_3/<room>/` | Teacher targets, validity mask, view counts, geometry, feature maps |
 | `pix2point/teacher/Area_3/index.json` | Every room's status, paths, counts, and verification hashes |
 
-The complete dataset yields **21 teacher caches**. `hallway_5` and `storage_2` have no registered images: their point arrays are prepared and their index status is `NO_REGISTERED_VIEWS`. Cache generation includes validation rooms; your training code chooses the split.
+The complete dataset yields **21 teacher caches**. `hallway_5` and `storage_2` have no RGB/depth/pose files under their room IDs, so they are skipped before geometry and visibility checks. Their point arrays are prepared and their index status is `NO_REGISTERED_VIEWS`. Cache generation includes validation rooms; your training code chooses the split.
 
 Rerun the same command to reuse completed compatible rooms. Missing input files or partial/conflicting cache files produce an error; the script does not delete them. The complete index is published only after all rooms pass.
 
@@ -104,4 +104,4 @@ Create one reader per room and keep **the same point IDs** for student inputs an
 - [`cache.py`](src/aligned_data/cache.py) / [`verify.py`](src/aligned_data/verify.py): target reading and verification.
 - [`_vendor/ditr/`](src/aligned_data/_vendor/ditr): preserved DINO in the Room source and LICENSE.
 
-See the [detailed guide](docs/aligned_data_generation.md) for file shapes, single-room commands, and sharing existing caches. Data and model weights are stored outside Git.
+See the [detailed guide](docs/aligned_data_generation.md) for file shapes, preprocessing details, and sharing existing caches. Data and model weights are stored outside Git.

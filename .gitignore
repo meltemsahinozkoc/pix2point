@@ -27,8 +27,6 @@ dist/
 *.npz
 *.pth
 *.pt
-# Public preprocessing source and examples
+# Public preprocessing source
 !src/aligned_data/
 !src/aligned_data/**
-!configs/aligned_data/
-!configs/aligned_data/**
