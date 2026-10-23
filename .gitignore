@@ -25,3 +25,5 @@ venv.bak/
 # Baseline run artifacts; all raw/preprocessed dataset bytes live on NAS.
 /runs/
 .agent_reports/
+
+_mso/
