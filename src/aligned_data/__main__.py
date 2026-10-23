@@ -10,6 +10,11 @@ from .config import load_config
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Generate registered 2D-to-3D DINOv2-S targets")
     commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("setup-teacher", help="Cache and validate pinned DINOv2-S on CPU")
+    setup.add_argument("--db-root", required=True)
+    area3 = commands.add_parser("area3", help="Generate every room in the complete Area 3 release")
+    area3.add_argument("--db-root", required=True)
+    area3.add_argument("--device", default="cuda:0")
     prepare = commands.add_parser("prepare", help="Prepare one raw S3DIS annotation room")
     prepare.add_argument("--raw-root", required=True)
     prepare.add_argument("--room-id", required=True)
@@ -30,7 +35,13 @@ def main(argv=None):
     export.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command == "prepare":
+        if args.command == "setup-teacher":
+            from .teacher import setup_teacher
+            result = setup_teacher(args.db_root)
+        elif args.command == "area3":
+            from .batch import generate_area3
+            result = generate_area3(args.db_root, device=args.device)
+        elif args.command == "prepare":
             from .rooms import prepare_room
             prepare_room(args.raw_root, args.room_id, args.room_cache)
             result = dict(status="COMPLETE", room_id=args.room_id, room_cache=str(Path(args.room_cache).resolve()))
@@ -48,7 +59,7 @@ def main(argv=None):
                           output_root=config["output_root"], num_points=metadata["num_points"])
             if "coverage" in metadata:
                 result["coverage"] = metadata["coverage"]
-    except (ValueError, FileNotFoundError, FileExistsError, PermissionError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         parser.exit(2, f"aligned_data: {error}\n")
     print(json.dumps(result, indent=2))
     return result

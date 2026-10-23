@@ -71,3 +71,31 @@ def teacher_metadata(model, config):
                 normalization=dict(mean=[.485, .456, .406], std=[.229, .224, .225]),
                 image_transform="PIL RGB, bicubic square resize, no crop/pad/augmentation",
                 pixel_to_feature="2*(uv+0.5)/original_WH-1; bilinear grid_sample; align_corners=False; border")
+
+
+@torch.inference_mode()
+def setup_teacher(db_root):
+    """Fetch the pinned teacher on CPU and validate a small spatial forward."""
+    from .batch import area3_layout
+    from .config import DEFAULTS, write_json
+
+    layout = area3_layout(db_root)
+    config = dict(DEFAULTS, torch_hub=str(layout["torch_hub"]), device="cpu")
+    model = load_teacher(config)
+    patch = model.patch_embed.patch_size
+    patch = (patch, patch) if isinstance(patch, int) else tuple(patch)
+    if patch != (14, 14) or model.embed_dim != 384:
+        raise ValueError("Expected DINOv2-S with patch size 14 and feature dimension 384")
+    if any(module.training for module in model.modules()) or any(p.requires_grad for p in model.parameters()):
+        raise ValueError("Teacher setup requires a frozen model in eval mode")
+    if any(p.device.type != "cpu" for p in model.parameters()):
+        raise ValueError("Teacher setup must run on CPU")
+    # Two patches on each axis validate spatial output without a full image run.
+    tokens = model.forward_features(torch.zeros(1, 3, 28, 28))["x_norm_patchtokens"]
+    if tokens.shape != (1, 4, 384) or not torch.isfinite(tokens).all():
+        raise ValueError("Unexpected or non-finite DINOv2-S patch features during setup")
+    result = dict(schema_version=1, status="PASS", **teacher_metadata(model, config),
+                  validation_device="cpu", validation_input_size=[28, 28],
+                  validation_token_shape=list(tokens.shape))
+    write_json(layout["torch_hub"] / "setup.json", result)
+    return result

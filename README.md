@@ -1,138 +1,107 @@
 # Aligned data generation
 
-This branch creates **DINOv2-S teacher features for S3DIS points**, ready to use for distillation.
+Create **DINOv2-S teacher features for S3DIS points across all of Area 3**. During distillation, the student reads XYZ + RGB and the matching cached teacher targets.
 
-## What it does
+## 1. Required data and environment
 
-1. **Find the matching pixels.** Use S3DIS XYZ and Stanford2D3DS camera parameters and depth to find where each 3D point is visible in the RGB images.
-2. **Extract image features.** Run frozen DINOv2-S on those RGB images.
-3. **Save features for each point.** Sample features at the matching pixels, average across visible views, and save a 384-dimensional teacher target for each matched point.
+Use Linux, Python 3.10+, and [PyTorch with torchvision](https://pytorch.org/get-started/locally/) installed for your CUDA environment. A CUDA GPU is recommended for feature extraction.
 
-During distillation, DGCNN receives XYZ + RGB and learns to match these cached targets. DINOv2 and the geometry calculation run during preprocessing, so training reads the saved results directly.
+| Download | Files to keep |
+|---|---|
+| [S3DIS v1.2 — ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/): `Stanford3dDataset_v1.2.zip` | All 23 `Area_3/*/Annotations/` directories |
+| [Stanford2D3DS — Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf): `area_3_no_xyz.tar` in `no_xyz` | The complete Area 3 `rgb`, `depth`, and `pose` directories |
 
-## Install
+Redivis may require sign-in and dataset access approval. The `no_xyz` archive is sufficient: **XYZ comes from S3DIS**. Other Areas are not needed.
 
-Use Python 3.10+ with PyTorch and torchvision installed. A CUDA GPU is recommended for feature extraction.
+Download and extract the files yourself, then arrange them as follows. Replace `/path/to/your/DB` with your storage directory.
+
+```text
+/path/to/your/DB/
+├── S3DIS/Stanford3dDataset_v1.2/Area_3/
+│   ├── office_10/Annotations/*.txt
+│   └── ... (all 23 rooms)
+└── Stanford2D3DS/area_3/data/
+    ├── rgb/
+    ├── depth/
+    └── pose/
+```
+
+The same room name refers to the same physical room in both datasets. For example, `office_10` is one room in Area 3.
+
+## 2. Set up the package and DINOv2-S
 
 ```bash
 git clone --branch aligned-data-generation --single-branch \
   https://github.com/meltemsahinozkoc/pix2point.git pix2point-aligned
 cd pix2point-aligned
-python -m pip install -e .
-```
 
-[`pyproject.toml`](pyproject.toml) defines the package, Python version, and dependencies. The install command reads it and makes `aligned_data` available in your Python environment.
-
-## Generate a new cache
-
-### 1. Required datasets
-
-This example uses **Area 3, office_10**.
-
-| Dataset | Download | Required files |
-|---|---|---|
-| S3DIS | [ETH download mirror](https://cvg-data.inf.ethz.ch/s3dis/) — select `Stanford3dDataset_v1.2.zip` | `Area_3/office_10/Annotations/*.txt` for XYZ, RGB, and labels |
-| Stanford2D3DS | [Stanford Redivis dataset](https://sdss.redivis.com/datasets/f304-a3vhsvcaf) — select the Area 3 file in `no_xyz` (`area_3_no_xyz.tar`) | `area_3/data/rgb/`, `depth/`, and `pose/` |
-
-For Redivis, sign in and complete the dataset access request if prompted. Only Area 3 is needed here. The `no_xyz` archive works because XYZ comes from S3DIS; see the [dataset authors' documentation](https://github.com/alexsax/2D-3D-Semantics#download).
-
-Download and extract the archives to your storage so the inputs have this layout:
-
-```text
-/path/to/your/DB/
-├── S3DIS/Stanford3dDataset_v1.2/
-│   └── Area_3/office_10/Annotations/*.txt
-└── Stanford2D3DS/area_3/data/
-    ├── rgb/*.png
-    ├── depth/*.png
-    └── pose/*.json
-```
-
-Keep the original RGB/depth/pose filenames: the code uses them to pair each view. Use the original S3DIS XYZ coordinates for geometry, before any normalization or rotation.
-
-### 2. Set your paths
-
-Replace `/path/to/your/DB` with your own data directory. If your extracted folders are elsewhere, adjust the two input paths below.
-
-```bash
 export DB_ROOT=/path/to/your/DB
-
-# Inputs: extracted dataset folders.
-export S3DIS_RAW="$DB_ROOT/S3DIS/Stanford3dDataset_v1.2"
-export STANFORD2D3DS_AREA3="$DB_ROOT/Stanford2D3DS/area_3"
-
-# Outputs: prepared points, teacher targets, and downloaded model weights.
-export S3DIS_ROOM_CACHE="$DB_ROOT/pix2point/room_arrays/Area_3/office_10"
-export ALIGNED_OUTPUT="$DB_ROOT/pix2point/teacher/Area_3/office_10"
-export TORCH_HUB_DIR="$DB_ROOT/torch_hub"
+export PYTHON=python3  # Python executable in your chosen environment
+bash scripts/setup_aligned_data.sh "$DB_ROOT"
 ```
 
-`S3DIS_RAW` must contain `Area_3/`; `STANFORD2D3DS_AREA3` must contain `data/`. The output directories are created by the code.
+This installs the package using [`pyproject.toml`](pyproject.toml), downloads the pinned official [DINOv2-S](https://github.com/facebookresearch/dinov2) (`dinov2_vits14`), and checks it with a CPU forward pass. Weights are stored in `$DB_ROOT/torch_hub/checkpoints/`; the setup report is `$DB_ROOT/torch_hub/setup.json`. First setup needs internet access. Later runs reuse the downloaded model.
 
-### 3. Prepare points, align images, and extract features
-
-Run from the repository root, in the same shell where you set the paths:
+## 3. Generate all Area 3 aligned data
 
 ```bash
-# Create room arrays and stable point IDs from raw annotations.
-python -m aligned_data prepare --raw-root "$S3DIS_RAW" \
-  --room-id Area_3/office_10 --room-cache "$S3DIS_ROOM_CACHE"
-
-# Match points to image pixels and check visibility using depth.
-python -m aligned_data geometry --config configs/aligned_data/office10.json
-
-# Run DINOv2-S and save the teacher features for matched points.
-python -m aligned_data features --config configs/aligned_data/office10.json
-
-# Check point identity, cache files, and feature aggregation.
-python -m aligned_data verify --cache-root "$ALIGNED_OUTPUT" \
-  --room-cache "$S3DIS_ROOM_CACHE"
+bash scripts/generate_area3.sh "$DB_ROOT" --device cuda:0
 ```
 
-[`office10.json`](configs/aligned_data/office10.json) reads the exported paths and uses `room_id: Area_3/office_10` and `device: cuda:0`. Change `device` if needed. Teacher weights download automatically into `TORCH_HUB_DIR` on first use.
+The script checks the complete **23-room / 3,704-image** input, then processes rooms on the selected GPU:
 
-For another room, change the room ID in both the `prepare` command and a copy of the config, and give that room its own `S3DIS_ROOM_CACHE` and `ALIGNED_OUTPUT`. Generate teacher targets for training rooms only. Use a fresh output directory when regenerating a shared cache.
+1. **Prepare point IDs:** save S3DIS XYZ, RGB, and labels in a fixed row order. Each row number is its point ID.
+2. **Calculate geometry:** project raw XYZ into each camera image and check depth to find visible point–pixel matches.
+3. **Extract DINOv2 feature maps:** run frozen DINOv2-S on each RGB image, producing a `384 × 37 × 37` spatial feature map.
+4. **Align and save targets:** sample that map at each matched pixel, average across visible views, and L2-normalize. Each matched point gets a 384-dimensional teacher target.
+5. **Verify the results:** check point IDs, source files, saved arrays, and feature aggregation before recording completion.
 
-## Read the cache
+Geometry runs on CPU, so GPU usage can be low during that stage.
 
-After generation, use the same `S3DIS_ROOM_CACHE` and `ALIGNED_OUTPUT` variables. If someone provides a completed cache, set these to its matching room-array and teacher-cache directories.
+Outputs:
+
+| Path under `$DB_ROOT` | Contents |
+|---|---|
+| `pix2point/room_arrays/Area_3/<room>/` | `xyz.npy`, `rgb.npy`, `labels.npy`, `instance.npy`, source metadata |
+| `pix2point/teacher/Area_3/<room>/` | Teacher targets, validity mask, view counts, geometry, feature maps |
+| `pix2point/teacher/Area_3/index.json` | Every room's status, paths, counts, and verification hashes |
+
+The complete dataset yields **21 teacher caches**. `hallway_5` and `storage_2` have no registered images: their point arrays are prepared and their index status is `NO_REGISTERED_VIEWS`. Cache generation includes validation rooms; your training code chooses the split.
+
+Rerun the same command to reuse completed compatible rooms. Missing input files or partial/conflicting cache files produce an error; the script does not delete them. The complete index is published only after all rooms pass.
+
+## Read targets during training
 
 ```python
+import json
 import os
 from pathlib import Path
 
 import numpy as np
 from aligned_data import AlignedTeacherCache
 
-room_dir = Path(os.environ["S3DIS_ROOM_CACHE"])
-cache = AlignedTeacherCache(os.environ["ALIGNED_OUTPUT"], room_cache=room_dir)
+db = Path(os.environ["DB_ROOT"])
+index = json.loads((db / "pix2point/teacher/Area_3/index.json").read_text())
+room = next(r for r in index["rooms"] if r["room_id"] == "Area_3/office_10")
+room_dir = Path(room["room_cache"])
+cache = AlignedTeacherCache(room["root"], room_cache=room_dir)
 
-# Example IDs; replace with your block sampler's original room point IDs.
-point_ids = np.arange(1024)
+point_ids = np.arange(1024)  # replace with your sampler's original room row IDs
 xyz = np.load(room_dir / "xyz.npy", mmap_mode="r")[point_ids]
 rgb = np.load(room_dir / "rgb.npy", mmap_mode="r")[point_ids]
 targets = cache.gather(point_ids)
-
 teacher_features = targets["teacher_features"]  # (1024, 384), float32
 valid_mask = targets["valid_mask"]              # (1024,), bool
 ```
 
-**Keep the same point IDs for the student inputs and teacher targets.** IDs are row indices in the prepared room arrays. Reuse the reader per room and compute distillation loss only where `valid_mask` is true. Skip updates with no valid targets. Fine-tuning uses the room's `labels.npy`.
+Create one reader per room and keep **the same point IDs** for student inputs and teacher targets. Compute distillation loss only where `valid_mask` is true; skip updates with no valid targets. DINOv2 and geometry calculation are already finished at this point.
 
-The completed Area 3 batch contains **16 teacher caches from 2,516 images**, covering **92.43% of points across 18 training rooms**. Its `index.json` lists each cache location; `hallway_5` and `storage_2` have no registered views. These data files are shared separately from Git.
+## Code layout
 
-## Main files
+- [`batch.py`](src/aligned_data/batch.py): all-Area3 preparation, generation, and verification.
+- [`rooms.py`](src/aligned_data/rooms.py) / [`geometry.py`](src/aligned_data/geometry.py): stable point rows and visible pixel matches.
+- [`teacher.py`](src/aligned_data/teacher.py) / [`pipeline.py`](src/aligned_data/pipeline.py): feature maps and per-point targets.
+- [`cache.py`](src/aligned_data/cache.py) / [`verify.py`](src/aligned_data/verify.py): target reading and verification.
+- [`_vendor/ditr/`](src/aligned_data/_vendor/ditr): preserved DINO in the Room source and LICENSE.
 
-| Component | Purpose |
-|---|---|
-| [`rooms.py`](src/aligned_data/rooms.py) | Prepare XYZ, RGB, labels, and stable point ordering |
-| [`geometry.py`](src/aligned_data/geometry.py) | Match 3D points to visible image pixels |
-| [`teacher.py`](src/aligned_data/teacher.py) | Extract and sample DINOv2 features |
-| [`pipeline.py`](src/aligned_data/pipeline.py) | Run preprocessing and save the cache |
-| [`cache.py`](src/aligned_data/cache.py) | Read teacher targets by point ID |
-| [`verify.py`](src/aligned_data/verify.py) | Check the generated cache |
-| [`_vendor/ditr/`](src/aligned_data/_vendor/ditr) | Original DINO in the Room source files and LICENSE |
-
-Keep `teacher_features.npy`, `valid_mask.npy`, `view_counts.npy`, `point_ids.npy`, and `metadata.json` together with the matching room arrays. Saved `geometry/` and `feature_maps/` support inspection and full verification.
-
-See the [preprocessing guide](docs/aligned_data_generation.md) for output shapes, geometry settings, upstream revisions, and tests.
+See the [detailed guide](docs/aligned_data_generation.md) for file shapes, single-room commands, and sharing existing caches. Data and model weights are stored outside Git.
