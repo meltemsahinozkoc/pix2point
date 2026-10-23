@@ -1,125 +1,307 @@
-# Pixels to Points (pix2point)
+# Aligned data generation
 
-### Distilling 2D Foundation Representations into a Lightweight 3D Scene Model
+This branch prepares **DINOv2-S teacher features for S3DIS points**. It computes 2D-to-3D correspondence from registered camera geometry, extracts image features, and saves one teacher target per visible point.
 
-11-785 Introduction to Deep Learning, Carnegie Mellon University, Fall 2026
+If you want to train with the completed Area 3 cache, start with [Use the existing cache](#use-the-existing-cache). If you want to generate new outputs, follow [Generate a cache](#generate-a-cache).
 
-## Generate aligned data
+## How the pieces fit together
 
-The preprocessing package prepares stable point IDs, projects registered views, and builds frozen DINOv2-S feature caches. See [the setup and cache guide](docs/aligned_data_generation.md) for commands and the Python reader. Dataset files, model weights, and generated caches are stored outside Git.
+```text
+S3DIS annotations ────────────────> room arrays: XYZ, RGB, labels, point IDs
+                                           │
+Stanford2D3DS camera pose + depth ────────────┤
+                                           ▼
+                                  geometry + visibility
+                                  point ID ↔ image pixel
+                                           │
+Stanford2D3DS RGB ──> frozen DINOv2-S ──> image feature maps
+                                           │
+                         sample features at matched pixels
+                         average views, then L2-normalize
+                                           ▼
+                              per-point teacher cache
+                                           │
+                      training samples original point IDs
+                                           ▼
+                       XYZ + RGB ──> student ──> features
+                                           │
+                               compare with cached targets
+```
 
-## Project direction
+**Geometry determines the correspondence; DINOv2 supplies the image features.** DINOv2 does not estimate the point-to-pixel matches.
 
-Can pretrained 2D visual representations help a 3D model label indoor point clouds? We study semantic segmentation: assigning each point a class such as wall, floor, chair, or table.
+Preprocessing runs before distillation. During training, the loader reads the point cloud and looks up cached targets using the same point IDs. It does not need to run DINOv2 or project the points again.
 
-**The midterm deliverable is the shared DINOv2-to-DGCNN distillation baseline, including supervised fine-tuning and initial evaluation.** A DGCNN trained only from scratch is a possible later comparison; it does not replace the agreed midterm baseline. Improvements are not required for the midterm. Individual research questions will be defined after the midterm, using the shared baseline and its observed limitations.
+## Use the existing cache
 
-The current work is baseline implementation and reproduction inspired by [DINO in the Room](https://arxiv.org/abs/2503.18944). The midterm should explain what we implemented and show evidence from our own runs. It should not claim a new method or an improvement that has not been tested.
+### 1. Get the code
 
-See [workplan.md](workplan.md) for tasks, owners, course deadlines, and submission requirements.
+```bash
+git clone --branch aligned-data-generation --single-branch \
+  https://github.com/meltemsahinozkoc/pix2point.git pix2point-aligned
+cd pix2point-aligned
 
-## Midterm baseline
+# In your Python environment, with PyTorch/torchvision installed:
+python -m pip install -e .
+```
 
-| Stage | Input and operation | Output or training objective |
+Python 3.10+ is required. The checked environment is Python 3.11, PyTorch 2.4.1, torchvision 0.19.1, and CUDA 12.4. Cache reading works on CPU; DINOv2 feature extraction normally uses a GPU.
+
+Git contains the code and example configuration. Datasets, model weights, and generated caches are stored separately on NAS.
+
+### 2. Locate the data
+
+On the current project server:
+
+```bash
+export S3DIS_CACHE_ROOT=/home/nas3/user/wooseok/DB/S3DIS/pix2point-cache
+export ALIGNED_INDEX=/home/nas/user/wooseokkim/DB/Stanford2D3DS/pix2point/area3-v1/index.json
+```
+
+| Path | Purpose |
+|---|---|
+| `$S3DIS_CACHE_ROOT/rooms/Area_3/<room>/` | Point cloud arrays and labels |
+| `$S3DIS_CACHE_ROOT/split-seed0-val0p2.json` | Training/validation room split |
+| `$ALIGNED_INDEX` | Room list, cache locations, verification status, and coverage |
+| `area3-v1/verification.json`, next to the index | Summary of the completed Area 3 cache checks |
+
+These paths require access to the server's NAS mounts. On another machine, copy the required room arrays and teacher caches to your shared storage and update the paths, including each entry's `root` in your copy of the index.
+
+**Use the index to find each cache.** Most rooms are under `area3-v1/rooms/Area_3/`, but `office_10` reuses the earlier `area3-office10-v1` directory.
+
+The completed cache, verified on October 23, 2026, contains:
+
+| Item | Value |
+|---|---:|
+| Area 3 training rooms | 18 |
+| Rooms with teacher caches | 16 |
+| Registered RGB views processed | 2,516 |
+| Training points | 13,242,838 |
+| Points with valid teacher targets | 12,240,626 |
+| Coverage across all 18 training rooms | 92.43% |
+
+`Area_3/hallway_5` and `Area_3/storage_2` have no registered views and are marked `NO_REGISTERED_VIEWS` in the index. They can still be used for supervised training, but have no teacher targets for distillation.
+
+The five held-out validation rooms are `hallway_4`, `hallway_6`, `lounge_1`, `lounge_2`, and `office_9`. They are excluded from this teacher cache.
+
+### 3. Read point inputs and matching targets
+
+Run this Python example after setting the two environment variables above:
+
+```python
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+from aligned_data import AlignedTeacherCache
+
+room_id = "Area_3/office_10"
+index = json.loads(Path(os.environ["ALIGNED_INDEX"]).read_text())
+entry = next(row for row in index["rooms"] if row["room_id"] == room_id)
+assert entry["status"] == "VERIFIED"
+
+room_dir = Path(os.environ["S3DIS_CACHE_ROOT"]) / "rooms" / room_id
+cache = AlignedTeacherCache(entry["root"], room_cache=room_dir)
+
+xyz = np.load(room_dir / "xyz.npy", mmap_mode="r")
+rgb = np.load(room_dir / "rgb.npy", mmap_mode="r")
+labels = np.load(room_dir / "labels.npy", mmap_mode="r")
+
+# Example only: replace this with your block sampler's original point IDs.
+point_ids = np.random.default_rng(0).choice(
+    cache.num_points, size=1024, replace=False
+)
+point_xyz = xyz[point_ids]        # (1024, 3), raw metric coordinates
+point_rgb = rgb[point_ids]        # (1024, 3), uint8 in [0, 255]
+point_labels = labels[point_ids]  # (1024,), semantic class IDs
+targets = cache.gather(point_ids)
+
+print(targets["teacher_features"].shape)  # (1024, 384), float32
+print(targets["valid_mask"].shape)        # (1024,), bool
+print(targets["view_counts"].shape)       # (1024,), uint16
+```
+
+The arrays are memory-mapped, so you can read sampled points without loading the whole feature matrix into RAM. Create and reuse the cache reader per room; construction checks source hashes and should not happen for every training batch.
+
+### 4. Connect your training loader
+
+Your block sampler must return **original room point IDs** alongside its sampled XYZ and RGB. Pass those IDs to `cache.gather()`, then apply the same point order to the student inputs and teacher targets.
+
+- Normalize or augment XYZ/RGB as needed for the student while retaining the original IDs.
+- Sampling, shuffling, or repeating points is supported; `gather()` preserves the requested order and duplicates.
+- Project the student features to 384 dimensions and compute the distillation loss only where `valid_mask` is true.
+- If a batch has no valid targets, skip its distillation update.
+- Points without teacher targets can still participate in supervised fine-tuning using their labels.
+
+For one sampled block, a cosine-loss calculation looks like this:
+
+```python
+import torch
+import torch.nn.functional as F
+
+# student_features: your projected student output, shape (N, 384)
+teacher = torch.as_tensor(
+    targets["teacher_features"],
+    device=student_features.device,
+    dtype=student_features.dtype,
+)
+valid = torch.as_tensor(
+    targets["valid_mask"], device=student_features.device
+)
+if valid.any():
+    loss = (
+        1 - F.cosine_similarity(student_features[valid], teacher[valid], dim=-1)
+    ).mean()
+    # Backpropagate through the student using this loss.
+```
+
+A point ID is a row index in the prepared room arrays. It is **not** an index in an arbitrary reordered point cloud or a separately loaded whole-room TXT file. The reader checks that the supplied room arrays match the source used to build the cache.
+
+## Generate a cache
+
+### Required inputs
+
+| Input | What it provides |
+|---|---|
+| S3DIS `Area_3/<room>/Annotations/*.txt` | XYZ, per-point RGB, and semantic labels |
+| Stanford2D3DS `area_3/data/rgb/` | Registered RGB images for DINOv2 |
+| Stanford2D3DS `area_3/data/depth/` | Depth images for visibility checks |
+| Stanford2D3DS `area_3/data/pose/` | Camera intrinsics and extrinsics |
+
+XYZ comes from S3DIS. A Stanford2D3DS archive without separate XYZ files is sufficient when its registered RGB, depth, and pose files are present.
+
+The following example creates a **new** output on NAS. Choose a fresh output directory when regenerating the shared cache.
+
+```bash
+export S3DIS_RAW=/home/nas3/user/wooseok/DB/S3DIS/Stanford3dDataset_v1.2
+export STANFORD2D3DS_AREA3=/home/nas/user/wooseokkim/DB/Stanford2D3DS/raw/area_3
+export TORCH_HUB_DIR=/home/nas/user/wooseokkim/DB/Stanford2D3DS/cache/torch_hub
+
+export GENERATION_ROOT=/home/nas/user/wooseokkim/DB/Stanford2D3DS/pix2point/rebuild-example
+export S3DIS_ROOM_CACHE="$GENERATION_ROOT/room_arrays/Area_3/office_10"
+export ALIGNED_OUTPUT="$GENERATION_ROOT/teacher/Area_3/office_10"
+
+# 1. Convert raw annotations into stable room arrays.
+python -m aligned_data prepare --raw-root "$S3DIS_RAW" \
+  --room-id Area_3/office_10 --room-cache "$S3DIS_ROOM_CACHE"
+
+# 2. Compute point-to-pixel matches and visibility.
+python -m aligned_data geometry --config configs/aligned_data/office10.json
+
+# 3. Extract DINOv2 features and aggregate them into point targets.
+python -m aligned_data features --config configs/aligned_data/office10.json
+
+# 4. Check source identity, outputs, and feature aggregation.
+python -m aligned_data verify --cache-root "$ALIGNED_OUTPUT" \
+  --room-cache "$S3DIS_ROOM_CACHE"
+```
+
+Alternatively, `python -m aligned_data build --config configs/aligned_data/office10.json` runs steps 2 and 3 together.
+
+The package does not download datasets. If the teacher weights are missing, feature extraction downloads the pinned DINOv2-S model into the configured NAS `torch_hub` directory.
+
+### Configuration
+
+The example [`configs/aligned_data/office10.json`](configs/aligned_data/office10.json) contains:
+
+```json
+{
+  "room_id": "Area_3/office_10",
+  "room_cache": "${S3DIS_ROOM_CACHE}",
+  "registered_root": "${STANFORD2D3DS_AREA3}",
+  "output_root": "${ALIGNED_OUTPUT}",
+  "torch_hub": "${TORCH_HUB_DIR}",
+  "device": "cuda:0",
+  "image_size": 518,
+  "depth_tolerance_m": 0.2
+}
+```
+
+Copy this file and change `room_id` and the paths for another room. `room_cache` is the exact room directory; `registered_root` is the Area directory containing `data/`. Paths support environment variables and `~`; relative paths are resolved from the configuration file's directory.
+
+Raw annotation preparation currently supports Area 3. Run the per-room commands for each required training room. The shared `index.json` is the manifest of the completed batch; the per-room CLI does not create an Area-wide index.
+
+For split enforcement, add `"split_path": "${S3DIS_SPLIT}"` to your configuration and export the split file path. The room must belong to the training list and be absent from validation/test lists.
+
+Completed compatible stages can be reused. Partial or conflicting outputs are rejected. The existing shared cache can be read directly; to regenerate it with this package, use a fresh `output_root`, because the earlier cache layout lacks the package's `geometry.json` stage manifest.
+
+## What each stage computes
+
+| Stage | Operation | Output |
 |---|---|---|
-| Teacher features | A frozen DINOv2-S processes registered RGB images | 384-dimensional patch features; no teacher weight updates |
-| Image-to-point correspondence | Camera geometry and visibility associate image features with 3D points; average valid observations and cache targets | One teacher target and validity mask per matched point |
-| Student distillation | DGCNN processes XYZ + RGB point blocks; a projection head maps student features into the teacher feature space | Minimize cosine-alignment loss on points with valid teacher targets |
-| Supervised fine-tuning | Replace the projection head with a 13-class segmentation head and train the pretrained student on labeled points | Minimize cross-entropy; produce 13 class scores per point |
-| Evaluation | Evaluate the fine-tuned student on separate validation rooms | mIoU, per-class IoU, overall point accuracy, and a prediction example |
+| Room preparation | Sort annotation files by class name and numeric instance number; preserve rows within each file | Stable room arrays and point IDs |
+| Geometry | Project raw XYZ through the registered camera matrices; check camera depth, image bounds, and depth agreement | Visible point IDs and pixel coordinates per view |
+| Teacher extraction | Run frozen `dinov2_vits14` on RGB resized to 518 × 518 with ImageNet normalization | A 384 × 37 × 37 feature map per view |
+| Aggregation | Bilinearly sample each visible point's image features, average its valid views, then L2-normalize | A 384-dimensional teacher target per matched point |
+| Verification | Check hashes, point identity, counts, feature norms, and an independent aggregation calculation | Verification report |
 
-DGCNN uses EdgeConv to learn relationships between neighboring points, with neighborhoods updated in feature space. DINOv2 supplies visual feature targets during pretraining. At inference, the student uses XYZ + RGB point clouds without the image teacher or separate camera views.
+Depth PNG values are divided by 512 to obtain meters. Values 0 and 65535 are invalid, and the default depth tolerance is 0.2 m. Raw XYZ is projected without a room-angle rotation.
 
-For a valid matched point, the distillation loss is one minus the cosine similarity between the projected student feature and the teacher target. Average this loss over valid matches only. Skip batches with no valid matches and record their frequency. Fine-tuning uses cross-entropy over valid semantic labels. Report these as separate training stages and losses.
+DINOv2 runs in evaluation mode with frozen weights. Aggregation uses float32; final targets are stored as float16 and returned by `gather()` as float32.
 
-Record the implemented layer widths, input channels, neighborhood size, points per block, projection dimension, optimizer, learning rate, batch size, seed, and training duration. Use the actual implementation in the report's model diagram or table.
+## Files you will use
 
-## Midterm tasks and owners
+### Room arrays
 
-| Task | Owner | Required output |
+```text
+<room_cache>/
+├── xyz.npy          # (N, 3), float64, raw XYZ in meters
+├── rgb.npy          # (N, 3), uint8
+├── labels.npy       # (N,), int64, semantic class IDs
+├── instance.npy     # (N,), int32, annotation object IDs
+└── metadata.json    # Source files, row ordering, class names, hashes
+```
+
+### Teacher cache
+
+| File | Contents | Needed during distillation? |
 |---|---|---|
-| Update README and workplan on main | Sriram | Consistent baseline scope, tasks, owners, and course deadlines |
-| Prepare data and image-to-point mapping | Nick | Exact room/view lists, preprocessing, stable point IDs, visibility masks, and one checked alignment example |
-| Implement and check the student | Meltem | DGCNN, projection and segmentation heads, documented tensor shapes, and a working forward/backward pass |
-| Prepare teacher targets and distillation | Minki, with Nick | Frozen teacher extraction, valid cached targets, cosine loss, and distillation outputs |
-| Run distillation, fine-tuning, and evaluation | Sriram, with Minki and Meltem | Saved configurations, logs, checkpoints, validation metrics, and learning curves |
-| Prepare a prediction figure | Meltem, with Sriram | Ground truth and prediction for an identified validation sample |
-| Assemble and review the report | All | A 4–5-page report with related work, own baseline evidence, challenges, next steps, actual contributions, and repository link |
+| `teacher_features.npy` | Float16 array of shape `(N, 384)` | Yes |
+| `valid_mask.npy` | Boolean array of shape `(N,)`; true when a target exists | Yes |
+| `view_counts.npy` | Uint16 array of shape `(N,)`; contributing views per point | Loaded by the reader |
+| `point_ids.npy` | Int32 original row IDs, `0 … N-1` | Loaded by the reader |
+| `metadata.json` | Room identity, teacher settings, source/output hashes | Yes |
+| `geometry/*.npz` | Point-to-pixel matches, camera depth, depth residuals | For inspection or regeneration |
+| `feature_maps/*.npy` | Float32 DINOv2 feature maps per view | For inspection or regeneration |
+| `views.json` | Processed view list and file information | For inspection or verification |
+| `verification.json` | Cache verification results | For checking the completed output |
+| `geometry.json` | Geometry stage manifest written by this package | For stage reuse |
 
-These are assignments, not claims of completion. The submitted contribution breakdown must reflect work actually performed.
+Invalid points retain zero teacher features and `valid_mask=False`. Keep the five reader files together with the matching room arrays when sharing a cache for training. Keep the complete cache if you also want to run full verification or regenerate targets.
 
-## Scope and feasibility
+## Code layout
 
-The documentation update can be completed independently of the training pipeline. Data access, GPU availability, and a runnable end-to-end implementation are currently unconfirmed, so experimental completion in one day cannot be promised.
-
-The smallest useful experimental target is a **small end-to-end baseline pilot** using a documented training subset and separate validation rooms. Reuse existing code, cached features, and completed runs when available. Use a fixed set of available registered training views and record their correspondence coverage. Keep one configuration and one labeled training subset for this pilot.
-
-First check that real data loads, teacher targets are correctly aligned, the student trains, and evaluation works. Then run a short distillation attempt followed by supervised fine-tuning and evaluation. Measure step and evaluation times before setting the run length; do not assume a particular epoch count will finish within the available time.
-
-Document initial iterations through an alignment/training sanity attempt and the end-to-end pilot, including changes, failures, and lessons. A sanity check alone does not demonstrate the complete baseline. New methods, optimized image selection, broad hyperparameter searches, and the full 25%/100% comparison are outside the midterm task list. Individual research questions come after the midterm.
-
-If correspondence or training remains blocked, report the actual implementation status and missing evidence. An incomplete pipeline must be labeled incomplete; documentation or a scratch-only run does not establish completion of the agreed distilled baseline.
-
-## Dataset and evaluation
-
-**[Stanford 2D-3D-S / S3DIS](https://sdss.redivis.com/datasets/f304-a3vhsvcaf)** provides indoor point clouds with 13 semantic classes, with registered imagery and geometry supporting image-to-point feature transfer.
-
-- Training pool: Areas 1–4 and 6, after reserving validation rooms.
-- Validation: fixed, documented rooms from that pool, excluded from all training and distillation.
-- Final test: Area 5, excluded from training, distillation, and model selection.
-- Midterm pilot: record the actual training/validation rooms, registered views, point counts, and labeled subset. Do not describe a small-subset pilot as a full benchmark reproduction.
-
-Split by room before sampling point blocks. Document normalization, class mapping, ignored labels, point sampling, and stable point IDs. Use validation mIoU to select the fine-tuned checkpoint.
-
-For class c, IoU = TP / (TP + FP + FN). mIoU averages the class IoUs and gives each evaluated class equal weight. DGCNN's semantic segmentation work supports this choice of baseline architecture and evaluation metric.
-
-Compute metrics from a confusion matrix over the declared evaluation points. For overlapping blocks, combine predictions by original point ID before counting points. If only a fixed validation-point sample can be evaluated for the pilot, disclose its sampling rule and coverage, count each evaluated point once, and label the result as sample-level pilot evaluation. Report absent-class and ignored-label handling; a score over fewer represented classes is not directly comparable to a full 13-class benchmark score.
-
-## Baseline evidence and results
-
-For each reported attempt, save the code commit, contributor, seed, environment, actual commands, configuration, room/view lists, logs, and checkpoints. Preserve separate distillation and fine-tuning curves, validation metric output, teacher-match coverage, and the source of every figure. Record actual training duration and hardware; include memory measurements if already available.
-
-| Evidence | Status |
+| File or directory | Responsibility |
 |---|---|
-| Verified image-to-point correspondence and teacher targets | Not yet verified from supplied materials |
-| Distillation run, loss curve, and pretrained student checkpoint | Not yet verified from supplied materials |
-| Fine-tuning run, loss curve, and segmentation checkpoint | Not yet verified from supplied materials |
-| Validation metrics and prediction figure | Not yet verified from supplied materials |
+| [`src/aligned_data/__main__.py`](src/aligned_data/__main__.py) | CLI commands |
+| [`rooms.py`](src/aligned_data/rooms.py) | Raw annotation loading and stable point ordering |
+| [`geometry.py`](src/aligned_data/geometry.py) | Camera projection and visibility checks |
+| [`teacher.py`](src/aligned_data/teacher.py) | Frozen DINOv2 loading, image preprocessing, and feature sampling |
+| [`pipeline.py`](src/aligned_data/pipeline.py) | Per-room geometry and feature-generation stages |
+| [`cache.py`](src/aligned_data/cache.py) | Memory-mapped cache reader and optional sparse NPZ export |
+| [`config.py`](src/aligned_data/config.py) | Configuration defaults and path validation |
+| [`verify.py`](src/aligned_data/verify.py) | Cache integrity and alignment checks |
+| [`_vendor/ditr/`](src/aligned_data/_vendor/ditr) | Preserved upstream source, LICENSE, and source hashes |
+| [`configs/aligned_data/`](configs/aligned_data) | Example per-room configuration |
+| [`tests/`](tests) | Geometry, point identity, cache, teacher, and CLI tests |
 
-These entries describe the evidence available for this documentation update, not an assertion that the team has done no work. Replace them with links to actual artifacts when confirmed. Do not substitute published results for the team's reproduction.
+The dense cache reader is the main interface. `export-targets` is also available if a separate loader specifically requires sparse NPZ targets; no export is needed for `AlignedTeacherCache`.
 
-The report should cite DGCNN, DINOv2, DINO in the Room, and the dataset as relevant; explain the model, losses, data, and metrics; show initial iteration evidence; and discuss current challenges and two or three next steps. Improvements are not required at this stage.
+For more implementation detail, see [the preprocessing guide](docs/aligned_data_generation.md).
 
-## After the midterm
+## Upstream source and checks
 
-Each member will define an individual research question grounded in the shared baseline and midterm findings. Record the question, hypothesis, controlled comparison, metric, compute scope, and owner before running the associated study. Specific questions and assignments are not yet decided.
+The required original DINO in the Room files are preserved unchanged under [`src/aligned_data/_vendor/ditr/`](src/aligned_data/_vendor/ditr), including the original [LICENSE](src/aligned_data/_vendor/ditr/LICENSE) and [source manifest](src/aligned_data/_vendor/ditr/SOURCES.json). The geometry wrapper uses the preserved `points2image` helper.
 
-The earlier scratch-versus-distilled comparison and 25%/100% label budgets remain possible experiments to consider during that planning. They are not four required midterm runs or a fixed post-midterm experiment list.
+- DINO in the Room revision: `f66d1dadb82e97ded7750567a043e4783305b01c`.
+- Official DINOv2 revision: `7764ea0f912e53c92e82eb78a2a1631e92725fc8`.
+- Teacher model: `dinov2_vits14` (DINOv2-S, 384-dimensional features).
 
-## Team
+To run the package tests while keeping temporary arrays on NAS:
 
-| Member | Primary responsibility |
-|---|---|
-| Meltem Sahin Ozkoc (msahinoz) | DGCNN implementation, model interfaces, and visual diagnostics |
-| Wooseok (Nick) Kim (wooseokk) | Dataset, preprocessing, geometry, and correspondence |
-| Minki Kim (minkik) | DINOv2 teacher, feature targets, and distillation |
-| Sriram Srini (srirams2) | Training integration, evaluation, experiment records, and documentation |
-
-## Course deadlines
-
-Dates are retained from the supplied team workplan. Only course deadlines are listed; there are no internal checkpoints.
-
-| Course deliverable | Deadline (Eastern Time) |
-|---|---|
-| Project proposal | September 28, 2026, 11:59 PM |
-| Midterm report, 4–5 pages | October 23, 2026, 11:59 PM |
-| Five-minute video presentation | December 4, 2026, 6:00 PM |
-| Peer-review weekend | December 5–6, 2026; responses due December 6, 11:59 PM |
-| Final report | December 9, 2026, 11:59 PM |
-
-## References
-
-1. Wang et al. (2019). [Dynamic Graph CNN for Learning on Point Clouds](https://arxiv.org/abs/1801.07829).
-2. Oquab et al. (2024). [DINOv2: Learning Robust Visual Features without Supervision](https://arxiv.org/abs/2304.07193).
-3. Knaebel et al. (2026). [DINO in the Room](https://arxiv.org/abs/2503.18944).
-4. Armeni et al. (2017). [Joint 2D-3D-Semantic Data for Indoor Scene Understanding](https://arxiv.org/abs/1702.01105).
+```bash
+export TMPDIR=/home/nas/user/wooseokkim/DB/Stanford2D3DS/tmp/aligned-data-tests
+mkdir -p "$TMPDIR"
+python -m unittest discover -s tests -v
+```
