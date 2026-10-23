@@ -44,8 +44,13 @@ def main():
             continue
         t = store.get(room_id)
         target, valid, n_views = np.asarray(t["target"], np.float32), np.asarray(t["valid"]), np.asarray(t["n_views"])
+        if not valid.any():
+            report["rooms"][room_id] = {"targets": "none valid (0 points with a consistent view)"}
+            continue
         norms = np.linalg.norm(target, axis=1)
         d = Path(config["target_root"]) / "rooms" / room_id
+        if not (d / "obs_point.npy").is_file():
+            ap.error(f"{room_id}: no observation files; rebuild targets without --no-observations to run this check")
         obs = {n: np.load(d / f"{n}.npy", mmap_mode="r") for n in ("obs_point", "obs_view", "obs_uv", "obs_patch")}
         feats, fmeta = load_room_features(Path(config["feature_root"]), room_id, verify=False)
         order = np.argsort(obs["obs_point"], kind="stable")

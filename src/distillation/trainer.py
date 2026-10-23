@@ -149,13 +149,14 @@ def run_distillation(config_path: Path, config: dict) -> Path:
             target, valid = target.to(device), valid.to(device)
             n_valid = int(valid.sum())
             n_points += valid.numel()
+            if n_valid == 0:
+                # No teacher signal: skip before the forward pass, so neither Adam nor BatchNorm statistics move.
+                zero_valid_steps += 1
+                continue
             opt.zero_grad(set_to_none=True)
             loss, cos = masked_cosine_loss(student(x), target, valid)
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"Nonfinite distillation loss at epoch {epoch} step {step}")
-            if n_valid == 0:
-                zero_valid_steps += 1  # no teacher signal: skip the update instead of letting Adam drift
-                continue
             loss.backward()
             grad_enc.append(_grad_norm(student.encoder))
             grad_proj.append(_grad_norm(student.projection))

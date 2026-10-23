@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 
 # Servers without the team NAS mount set PIX2POINT_NAS_ROOT to their dataset store.
-NAS_ROOT = Path(os.environ.get("PIX2POINT_NAS_ROOT", "/home/nas3/user/wooseok/DB"))
+NAS_ROOT = Path(os.environ.get("PIX2POINT_NAS_ROOT") or "/home/nas3/user/wooseok/DB")
+if not NAS_ROOT.is_absolute() or len(NAS_ROOT.parts) < 3:
+    raise ValueError(f"PIX2POINT_NAS_ROOT must be an absolute dataset directory, got {str(NAS_ROOT)!r}")
 DATA_ROOT = NAS_ROOT / "S3DIS/Stanford3dDataset_v1.2"
 CACHE_ROOT = NAS_ROOT / "S3DIS/pix2point-cache"
 

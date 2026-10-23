@@ -76,7 +76,8 @@ class DinoV2Teacher(nn.Module):
 
     def __init__(self, backbone: nn.Module | None = None, pre: Preprocess = Preprocess(), amp: bool = True):
         super().__init__()
-        # A pinned ref and skip_validation let a pre-filled hub cache load without network access.
+        # An explicit ref and skip_validation let a pre-filled hub cache load without network access. "main" is a
+        # branch, not a commit: the cache's code commit is recorded from .source_commit by teacher_metadata.
         self.backbone = backbone if backbone is not None else torch.hub.load(
             f"{HUB_REPO}:{HUB_REF}", HUB_MODEL, trust_repo=True, skip_validation=True)
         self.pre, self.amp = pre, amp

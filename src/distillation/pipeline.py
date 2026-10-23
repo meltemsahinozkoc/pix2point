@@ -59,6 +59,10 @@ def extract_features(config: dict, backbone: torch.nn.Module | None = None, chec
     started = time.time()
     for room_id, room_views_ in views.items():
         if (root / "rooms" / room_id / "views.json").is_file():
+            cached = json.loads((root / "rooms" / room_id / "views.json").read_text())["teacher"]
+            for key in ("hub_model", "preprocess"):
+                if cached[key] != meta[key]:
+                    raise ValueError(f"{room_id}: cached features used another teacher {key}; use a fresh feature_root")
             summary["rooms"][room_id] = {"views": len(room_views_), "status": "cached"}
             continue
         feats, hws = [], []
@@ -98,7 +102,16 @@ def build_targets(config: dict, keep_observations: bool = True, log=print) -> di
     started = time.time()
     for room_id in rooms:
         if (target_root / "rooms" / room_id / "metadata.json").is_file():
-            summary["rooms"][room_id] = json.loads((target_root / "rooms" / room_id / "metadata.json").read_text())["stats"]
+            cached = json.loads((target_root / "rooms" / room_id / "metadata.json").read_text())
+            current = {"camera_convention": config["camera_convention"], "depth_tolerance_m": config["depth_tolerance_m"],
+                       "candidate_views": config["candidate_views"], "patch_assignment": config["patch_assignment"],
+                       "aggregation": config["aggregation"], "image_size": config["image_size"]}
+            built = {**{k: cached[k] for k in current if k != "image_size"},
+                     "image_size": cached["teacher"]["preprocess"]["image_size"]}
+            if built != current:
+                raise ValueError(f"{room_id}: cached targets were built with {built}, config asks {current}; "
+                                 "use a fresh target_root")
+            summary["rooms"][room_id] = cached["stats"]
             continue
         if not (feature_root / "rooms" / room_id / "views.json").is_file():
             summary["missing_features"].append(room_id)
@@ -134,10 +147,11 @@ def build_targets(config: dict, keep_observations: bool = True, log=print) -> di
         peak = ""
         if torch.cuda.is_available() and str(config["device"]).startswith("cuda"):
             # Rooms differ in size, so cached blocks of earlier rooms cannot be reused; release them per room.
-            peak = f", peak allocated {torch.cuda.max_memory_allocated() / 2 ** 30:.2f} GiB"
+            dev = torch.device(config["device"])
+            peak = f", peak allocated {torch.cuda.max_memory_allocated(dev) / 2 ** 30:.2f} GiB"
             del result
             torch.cuda.empty_cache()
-            torch.cuda.reset_peak_memory_stats()
+            torch.cuda.reset_peak_memory_stats(dev)
         log(f"targets {room_id}: coverage {s['coverage']:.3f}, views/point {s['views_per_valid_point_mean']:.2f}{peak}")
     store = TargetStore(target_root, Path(config["cache_root"]))
     for room_id in summary["rooms"]:

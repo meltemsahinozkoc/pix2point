@@ -288,6 +288,8 @@ def test_synthetic_end_to_end_pipeline(tmp_path, monkeypatch):
     assert set(summary["rooms"]) == set(area1)
     targets = build_targets(tconfig, log=lambda *_: None)
     assert targets["overall"]["valid_points"] > 0 and not targets["missing_features"]
+    with pytest.raises(ValueError, match="cached targets were built"):   # never mix rooms built with other settings
+        build_targets({**tconfig, "depth_tolerance_m": 0.05}, log=lambda *_: None)
 
     # Point identity: target row i belongs to cached point i; recompute one observation from scratch.
     store = TargetStore(tmp_path / "targets", cache_root)
@@ -340,6 +342,9 @@ def test_synthetic_end_to_end_pipeline(tmp_path, monkeypatch):
     assert (fout / "best.pt").is_file() and (fout / "last.pt").is_file()
     run_info = json.loads((fout / "run.json").read_text())
     assert run_info["init"]["init_encoder"] == str((dout / "encoder.pt").resolve())
+    with pytest.raises(ValueError, match="disagree"):   # an encoder distilled under another split is refused
+        load_encoder(DGCNNSegWithGraphPolicy(k=4, emb_dims=32), dout / "encoder.pt", torch.device("cpu"),
+                     {**fconfig, "split_seed": 1})
     eout = finetune.run(finetune_path, {**fconfig, "output_dir": str(tmp_path / "runs/eval")}, checkpoint=fout / "best.pt")
     assert json.loads((eout / "evaluation.json").read_text())["mIoU"] == validation["mIoU"]
     with pytest.raises(ValueError, match="Area_5"):

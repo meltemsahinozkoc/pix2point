@@ -33,6 +33,8 @@ def main():
         ap.error("--out exists; choose a fresh directory")
     if any(r.startswith("Area_5/") for r in args.room):
         ap.error("Area_5 stays untouched")
+    if args.s3dis_root is None:
+        ap.error("--s3dis-root is required (room listing, uncached rooms and the whole-room order check)")
     args.out.mkdir(parents=True)
     report = {"depth_tolerance_m": args.depth_tolerance, "rooms": {}, "areas": {}}
     cache = CachedRooms(args.cache_root) if args.cache_root else None

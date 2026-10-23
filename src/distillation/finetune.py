@@ -97,10 +97,12 @@ def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, a
         for key in config:
             if key not in {"output_dir", "device"} and saved["config"][key] != config[key]:
                 raise ValueError(f"Checkpoint/config mismatch: {key}")
+        if saved["manifest_sha256"] != sha256(manifest_path(config)):
+            raise ValueError("Checkpoint manifest mismatch")  # as in baseline.runner: same room lists only
         model.load_state_dict(saved["model"])
         init = saved["init"]
     elif config["init_encoder"]:
-        init = load_encoder(model, Path(config["init_encoder"]), device)
+        init = load_encoder(model, Path(config["init_encoder"]), device, config)
     out.mkdir(parents=True, exist_ok=False)
     provenance = write_provenance(out, config_path, config, {"manifest_sha256": sha256(manifest_path(config)),
                                                              "init": init})
