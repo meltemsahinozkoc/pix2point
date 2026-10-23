@@ -12,7 +12,7 @@ Can pretrained 2D visual representations help a 3D model label indoor point clou
 
 The current work is baseline implementation and reproduction inspired by [DINO in the Room](https://arxiv.org/abs/2503.18944). The midterm should explain what we implemented and show evidence from our own runs. It should not claim a new method or an improvement that has not been tested.
 
-See [workplan.md](workplan.md) for tasks, owners, course deadlines, and submission requirements.
+See [workplan.md](docs/workplan.md) for tasks, owners, course deadlines, and submission requirements.
 
 ## Midterm baseline
 
@@ -46,7 +46,7 @@ These are assignments, not claims of completion. The submitted contribution brea
 
 ## Scope and feasibility
 
-The documentation update can be completed independently of the training pipeline. Data access, GPU availability, and a runnable end-to-end implementation are currently unconfirmed, so experimental completion in one day cannot be promised.
+Data access, GPU compute, and a runnable end-to-end implementation were confirmed for the midterm pilot (see Baseline evidence and results).
 
 The smallest useful experimental target is a **small end-to-end baseline pilot** using a documented training subset and separate validation rooms. Reuse existing code, cached features, and completed runs when available. Use a fixed set of available registered training views and record their correspondence coverage. Keep one configuration and one labeled training subset for this pilot.
 
@@ -75,14 +75,16 @@ Compute metrics from a confusion matrix over the declared evaluation points. For
 
 For each reported attempt, save the code commit, contributor, seed, environment, actual commands, configuration, room/view lists, logs, and checkpoints. Preserve separate distillation and fine-tuning curves, validation metric output, teacher-match coverage, and the source of every figure. Record actual training duration and hardware; include memory measurements if already available.
 
+The midterm pilot (Minki, October 22, 2026) is recorded in [`docs/results/2026-10-22-distill-pilot/`](docs/results/2026-10-22-distill-pilot/). Commands, design decisions and limitations are in the [distillation runbook](docs/distillation_runbook.md); the student model is described in [`docs/dgcnn_student.md`](docs/dgcnn_student.md).
+
 | Evidence | Status |
 |---|---|
-| Verified image-to-point correspondence and teacher targets | Not yet verified from supplied materials |
-| Distillation run, loss curve, and pretrained student checkpoint | Not yet verified from supplied materials |
-| Fine-tuning run, loss curve, and segmentation checkpoint | Not yet verified from supplied materials |
-| Validation metrics and prediction figure | Not yet verified from supplied materials |
+| Verified image-to-point correspondence and teacher targets | Done for Area 3: camera convention `w2c_opencv`, median depth error 1–13 mm; 3,704 frames, 21 rooms, 94.0% of points with a valid target (`registration/`, `targets/`) |
+| Distillation run, loss curve, and pretrained student checkpoint | Done: 16 Area 3 training-pool rooms, 3,000 updates, masked cosine loss 0.370 → 0.173 (`distill/`, `report/distill_curves.png`) |
+| Fine-tuning run, loss curve, and segmentation checkpoint | Done for the distilled initialisation and a matched scratch control: 25% labelled rooms (41), 3,000 updates each (`finetune-*/`, `report/finetune_curves.png`) |
+| Validation metrics and prediction figure | Done on all points of the 42 validation rooms: best mIoU 44.19% distilled vs 39.64% scratch, seed 0; Area 5 not used (`report/metrics.md`, `report/pred_*.png`) |
 
-These entries describe the evidence available for this documentation update, not an assertion that the team has done no work. Replace them with links to actual artifacts when confirmed. Do not substitute published results for the team's reproduction.
+Checkpoints are on the KT2 server; their SHA256 hashes are in `checkpoints.sha256`. This is one seed and one distillation Area, so the size of the gap is not yet established.
 
 The report should cite DGCNN, DINOv2, DINO in the Room, and the dataset as relevant; explain the model, losses, data, and metrics; show initial iteration evidence; and discuss current challenges and two or three next steps. Improvements are not required at this stage.
 
