@@ -21,9 +21,14 @@ Inference uses XYZRGB only. The teacher, the images and the projection head are 
 
 | Stage | State |
 |---|---|
-| Code, configs, tests | Done on this branch |
-| Synthetic smoke test (`tests/test_distillation.py`) | Written; run on the server before real data |
-| Real-data registration check, extraction, targets, distillation, fine-tuning | **Not run yet.** No real-data result exists until the run directories below are filled |
+| Code, configs, tests | Done on this branch. KT_CPU: 69 passed, 2 skipped |
+| Data on KT2 | S3DIS v1.2 + 2D-3D-S Area 3 frames, SHA256-verified (see Data) |
+| Registration check (real) | Done: `w2c_opencv`, median depth error 1–13 mm (see Registration check) |
+| Teacher features (real) | Done: 3,704 Area 3 frames, 384×37×37 each, 794 s |
+| Teacher targets (real) | Done: 21 rooms, 18,460,337 points, 94.0% valid; recomputation and reprojection checks pass |
+| Distillation (real) | Done: `runs/distill-area3-seed0`, 3,000 updates; cosine 0.630 → 0.827 (train blocks), 0.696 → 0.739 (held-out val rooms) |
+| Fine-tuning, scratch control (real) | Done: `runs/finetune-scratch-25-seed0`, best val mIoU 39.64% (epoch 23/30) |
+| Fine-tuning, distilled init (real) | Running at the time of writing: `runs/finetune-distilled-area3-25-seed0`. Interim best val mIoU 40.55% (epoch 7, from the first 10 epochs) |
 
 ## What was added
 
