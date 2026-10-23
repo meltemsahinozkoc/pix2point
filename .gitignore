@@ -1,16 +1,29 @@
 
 .DS_Store
-*data*/*
+# raw datasets only: top-level data dirs (src/data/ stays tracked)
+/*data*/
+*.zip
+*.tar*
+*.npz
+*.pt
+*.pth
+__pycache__/
+.pytest_cache/
 
-# Jupyter Notebook
 .ipynb_checkpoints
 
 # Environments
 .env
 .envrc
 .venv
+*.code-workspace
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
+# Baseline run artifacts; all raw/preprocessed dataset bytes live on NAS.
+/runs/
+.agent_reports/
+
+_mso/

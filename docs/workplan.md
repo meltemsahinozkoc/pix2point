@@ -7,7 +7,7 @@
 - Individual research questions will be defined after the midterm, informed by the baseline and its observed limitations.
 - This plan lists course deadlines only. Internal checkpoints and internal draft deadlines have been removed.
 
-See [README.md](README.md) for the baseline architecture, losses, data protocol, and reproduction records.
+See [README.md](../README.md) for the baseline architecture, losses, data protocol, and reproduction records.
 
 ## Course deadlines
 
@@ -38,7 +38,7 @@ Tasks may run in parallel: model checks, data/correspondence checks, and report 
 
 ### Practical scope for the remaining work
 
-The documentation changes are ready to transfer to main and do not depend on training. Experimental readiness is currently unconfirmed: the team must establish whether the dataset, registered views, camera metadata, GPU, and runnable code are available. Starting all of these components from scratch is not a reliable one-day commitment.
+Status (October 23, 2026): the dataset, registered Area 3 views, camera metadata, GPU, and runnable code were confirmed, and the end-to-end pilot below has been run. Its records are in `docs/results/2026-10-22-distill-pilot/`.
 
 Keep the experimental target to one small end-to-end pilot, using available components and existing run artifacts wherever possible:
 
@@ -67,7 +67,7 @@ If teacher correspondence, data access, or training blocks the pilot, name the b
 
 Count each evaluated original point once. If blocks overlap, merge predictions by point ID before calculating the confusion matrix. If the pilot evaluates only a fixed point sample, document the sampling and coverage and label the metrics accordingly. Do not present sample-level or incomplete-class metrics as full-dataset benchmark scores.
 
-No measured results were supplied with this documentation update. Confirm existing artifacts before marking tasks complete; do not infer completion from previous planned dates.
+Measured pilot results (seed 0, 25% labelled rooms, all points of the 42 validation rooms): best validation mIoU 44.19% with the Area 3 distilled initialisation and 39.64% for the matched scratch control. Per-stage records are listed in the README under Baseline evidence and results.
 
 ### Report structure and checklist
 

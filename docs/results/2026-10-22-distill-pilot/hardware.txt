@@ -1,0 +1,5 @@
+KT2: 2x NVIDIA A100 80GB PCIe, shared with other jobs.
+GPU 0: teacher features, targets, distillation (q_g0.log; distilled fine-tune started here and was stopped at epoch 2 because validation was 2.6x slower on the busy GPU).
+GPU 1: scratch control (q_g1.log), then distilled fine-tune + eval + predictions restarted from scratch with identical settings (runs/jobs/q_g1b.log on the server).
+CPU jobs (unzip, caches, registration check, target check, tests, figures): KT_CPU, 24 cores.
+Software: Python 3.10.19, PyTorch 2.1.0+cu121, NumPy 1.26.4.
