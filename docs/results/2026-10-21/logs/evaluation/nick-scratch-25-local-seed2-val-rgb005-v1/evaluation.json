@@ -1,0 +1,638 @@
+{
+  "absent_class_policy": "union=0 => IoU=null, excluded from macro mIoU; present predicted-only classes have IoU=0",
+  "checkpoint": "/home/wooseok/project/IDL_Proj/pix2point/runs/nick-scratch-25-local-seed2/best.pt",
+  "checkpoint_epoch": 30,
+  "checkpoint_sha256": "4f89fd5e75a5c17685c201f344eb1463955843a462ef978347a3f1e71a5bab54",
+  "class_names": [
+    "ceiling",
+    "floor",
+    "wall",
+    "beam",
+    "column",
+    "window",
+    "door",
+    "table",
+    "chair",
+    "sofa",
+    "bookcase",
+    "board",
+    "clutter"
+  ],
+  "clean_graph_replay": false,
+  "confusion": [
+    [
+      7087607,
+      0,
+      60795,
+      29366,
+      8310,
+      16525,
+      99,
+      0,
+      2,
+      0,
+      22410,
+      11,
+      229798
+    ],
+    [
+      0,
+      6015477,
+      17609,
+      0,
+      1897,
+      0,
+      1052,
+      7602,
+      37475,
+      159,
+      10127,
+      81,
+      46753
+    ],
+    [
+      54516,
+      22069,
+      5713778,
+      75485,
+      1145797,
+      280982,
+      39296,
+      38197,
+      47220,
+      240,
+      977657,
+      280006,
+      1443835
+    ],
+    [
+      151715,
+      0,
+      401454,
+      214411,
+      12891,
+      11471,
+      3992,
+      0,
+      0,
+      63,
+      63721,
+      72,
+      230519
+    ],
+    [
+      3965,
+      1492,
+      321512,
+      3704,
+      228149,
+      30208,
+      55,
+      1989,
+      3788,
+      0,
+      112963,
+      83,
+      202497
+    ],
+    [
+      6309,
+      4,
+      121853,
+      0,
+      4760,
+      272399,
+      234,
+      1005,
+      77,
+      0,
+      221733,
+      9,
+      117395
+    ],
+    [
+      4874,
+      7750,
+      140921,
+      10557,
+      7084,
+      595,
+      471063,
+      11326,
+      4231,
+      893,
+      925155,
+      907,
+      201226
+    ],
+    [
+      0,
+      7556,
+      13337,
+      0,
+      250,
+      73,
+      3586,
+      934373,
+      99487,
+      83,
+      26040,
+      0,
+      322671
+    ],
+    [
+      0,
+      18389,
+      12286,
+      0,
+      7,
+      0,
+      54,
+      80076,
+      777357,
+      3,
+      21544,
+      168,
+      334734
+    ],
+    [
+      0,
+      3415,
+      6157,
+      0,
+      425,
+      239,
+      127,
+      59403,
+      138445,
+      1137,
+      27599,
+      0,
+      97794
+    ],
+    [
+      22903,
+      8722,
+      65368,
+      1810,
+      6935,
+      5481,
+      26391,
+      27052,
+      8581,
+      58,
+      1106730,
+      766,
+      756098
+    ],
+    [
+      86,
+      154,
+      232212,
+      8,
+      2479,
+      1281,
+      1635,
+      81,
+      203,
+      6,
+      33850,
+      144843,
+      88074
+    ],
+    [
+      66504,
+      67604,
+      334990,
+      35118,
+      29818,
+      25292,
+      8226,
+      313655,
+      342428,
+      591,
+      648104,
+      18987,
+      3576322
+    ]
+  ],
+  "confusion_orientation": "rows=target, columns=prediction",
+  "counted_points": 39241568,
+  "coverage_policy": "Every annotation-concatenation raw point exactly once; repeated padding excluded",
+  "evaluation": "held-out-all-point-room",
+  "evaluation_seconds": 86.99640250205994,
+  "geometry_k": 64,
+  "graph_mode": "geometry_limited",
+  "graph_replay_note": "Graphs computed normally from the evaluated inputs",
+  "kind": "REAL_SCRATCH",
+  "loss": 1.0259573095586771,
+  "mIoU": 0.3680788113947853,
+  "miou_class_count": 13,
+  "noise_protocol": "One unit Gaussian per raw annotation point and RGB channel; SHA256(noise_seed|Area/room) seeds numpy RNG; same draw across chunks/models/sigmas; RGB [0,1] clipped after noise; XYZ/labels unchanged",
+  "noise_seed": 0,
+  "per_class": [
+    {
+      "intersection": 7087607,
+      "iou": 0.9126698554365651,
+      "name": "ceiling",
+      "predicted_points": 7398479,
+      "target_points": 7454923,
+      "union": 7765795
+    },
+    {
+      "intersection": 6015477,
+      "iou": 0.9585826340271922,
+      "name": "floor",
+      "predicted_points": 6152632,
+      "target_points": 6138232,
+      "union": 6275387
+    },
+    {
+      "intersection": 5713778,
+      "iou": 0.4822741739826523,
+      "name": "wall",
+      "predicted_points": 7442272,
+      "target_points": 10119078,
+      "union": 11847572
+    },
+    {
+      "intersection": 214411,
+      "iou": 0.17203016471203675,
+      "name": "beam",
+      "predicted_points": 370459,
+      "target_points": 1090309,
+      "union": 1246357
+    },
+    {
+      "intersection": 228149,
+      "iou": 0.10705902889550636,
+      "name": "column",
+      "predicted_points": 1448802,
+      "target_points": 910405,
+      "union": 2131058
+    },
+    {
+      "intersection": 272399,
+      "iou": 0.24366482545787954,
+      "name": "window",
+      "predicted_points": 644546,
+      "target_points": 745778,
+      "union": 1117925
+    },
+    {
+      "intersection": 471063,
+      "iou": 0.25172644681934603,
+      "name": "door",
+      "predicted_points": 555810,
+      "target_points": 1786582,
+      "union": 1871329
+    },
+    {
+      "intersection": 934373,
+      "iou": 0.4796965051580159,
+      "name": "table",
+      "predicted_points": 1474759,
+      "target_points": 1407456,
+      "union": 1947842
+    },
+    {
+      "intersection": 777357,
+      "iou": 0.40349587735621356,
+      "name": "chair",
+      "predicted_points": 1459294,
+      "target_points": 1244618,
+      "union": 1926555
+    },
+    {
+      "intersection": 1137,
+      "iou": 0.0033755199102236395,
+      "name": "sofa",
+      "predicted_points": 3233,
+      "target_points": 334741,
+      "union": 336837
+    },
+    {
+      "intersection": 1106730,
+      "iou": 0.21582948470279056,
+      "name": "bookcase",
+      "predicted_points": 4197633,
+      "target_points": 2036895,
+      "union": 5127798
+    },
+    {
+      "intersection": 144843,
+      "iou": 0.1797055094156094,
+      "name": "board",
+      "predicted_points": 445933,
+      "target_points": 504912,
+      "union": 806002
+    },
+    {
+      "intersection": 3576322,
+      "iou": 0.37491452225817856,
+      "name": "clutter",
+      "predicted_points": 7647716,
+      "target_points": 5467639,
+      "union": 9539033
+    }
+  ],
+  "point_accuracy": 0.6764165489003905,
+  "rgb_noise_std": 0.05,
+  "rooms": [
+    {
+      "batches": 143,
+      "coverage": 1.0,
+      "covered_points": 579313,
+      "raw_points": 579313,
+      "room_id": "Area_1/hallway_2"
+    },
+    {
+      "batches": 198,
+      "coverage": 1.0,
+      "covered_points": 804674,
+      "raw_points": 804674,
+      "room_id": "Area_1/office_10"
+    },
+    {
+      "batches": 194,
+      "coverage": 1.0,
+      "covered_points": 784578,
+      "raw_points": 784578,
+      "room_id": "Area_1/office_12"
+    },
+    {
+      "batches": 169,
+      "coverage": 1.0,
+      "covered_points": 684204,
+      "raw_points": 684204,
+      "room_id": "Area_1/office_13"
+    },
+    {
+      "batches": 215,
+      "coverage": 1.0,
+      "covered_points": 873306,
+      "raw_points": 873306,
+      "room_id": "Area_1/office_20"
+    },
+    {
+      "batches": 206,
+      "coverage": 1.0,
+      "covered_points": 836192,
+      "raw_points": 836192,
+      "room_id": "Area_1/office_27"
+    },
+    {
+      "batches": 124,
+      "coverage": 1.0,
+      "covered_points": 502947,
+      "raw_points": 502947,
+      "room_id": "Area_1/office_29"
+    },
+    {
+      "batches": 467,
+      "coverage": 1.0,
+      "covered_points": 1895645,
+      "raw_points": 1895645,
+      "room_id": "Area_1/office_30"
+    },
+    {
+      "batches": 936,
+      "coverage": 1.0,
+      "covered_points": 3804929,
+      "raw_points": 3804929,
+      "room_id": "Area_1/office_31"
+    },
+    {
+      "batches": 286,
+      "coverage": 1.0,
+      "covered_points": 1162762,
+      "raw_points": 1162762,
+      "room_id": "Area_2/hallway_3"
+    },
+    {
+      "batches": 66,
+      "coverage": 1.0,
+      "covered_points": 267723,
+      "raw_points": 267723,
+      "room_id": "Area_2/hallway_6"
+    },
+    {
+      "batches": 95,
+      "coverage": 1.0,
+      "covered_points": 383613,
+      "raw_points": 383613,
+      "room_id": "Area_2/hallway_9"
+    },
+    {
+      "batches": 284,
+      "coverage": 1.0,
+      "covered_points": 1153565,
+      "raw_points": 1153565,
+      "room_id": "Area_2/office_4"
+    },
+    {
+      "batches": 271,
+      "coverage": 1.0,
+      "covered_points": 1104420,
+      "raw_points": 1104420,
+      "room_id": "Area_2/office_5"
+    },
+    {
+      "batches": 141,
+      "coverage": 1.0,
+      "covered_points": 574965,
+      "raw_points": 574965,
+      "room_id": "Area_2/office_8"
+    },
+    {
+      "batches": 101,
+      "coverage": 1.0,
+      "covered_points": 409396,
+      "raw_points": 409396,
+      "room_id": "Area_2/storage_4"
+    },
+    {
+      "batches": 63,
+      "coverage": 1.0,
+      "covered_points": 253499,
+      "raw_points": 253499,
+      "room_id": "Area_2/storage_9"
+    },
+    {
+      "batches": 380,
+      "coverage": 1.0,
+      "covered_points": 1542355,
+      "raw_points": 1542355,
+      "room_id": "Area_3/hallway_4"
+    },
+    {
+      "batches": 51,
+      "coverage": 1.0,
+      "covered_points": 207314,
+      "raw_points": 207314,
+      "room_id": "Area_3/hallway_6"
+    },
+    {
+      "batches": 263,
+      "coverage": 1.0,
+      "covered_points": 1067465,
+      "raw_points": 1067465,
+      "room_id": "Area_3/lounge_1"
+    },
+    {
+      "batches": 491,
+      "coverage": 1.0,
+      "covered_points": 1998447,
+      "raw_points": 1998447,
+      "room_id": "Area_3/lounge_2"
+    },
+    {
+      "batches": 149,
+      "coverage": 1.0,
+      "covered_points": 603754,
+      "raw_points": 603754,
+      "room_id": "Area_3/office_9"
+    },
+    {
+      "batches": 280,
+      "coverage": 1.0,
+      "covered_points": 1138116,
+      "raw_points": 1138116,
+      "room_id": "Area_4/conferenceRoom_1"
+    },
+    {
+      "batches": 407,
+      "coverage": 1.0,
+      "covered_points": 1653935,
+      "raw_points": 1653935,
+      "room_id": "Area_4/conferenceRoom_2"
+    },
+    {
+      "batches": 318,
+      "coverage": 1.0,
+      "covered_points": 1292743,
+      "raw_points": 1292743,
+      "room_id": "Area_4/hallway_10"
+    },
+    {
+      "batches": 288,
+      "coverage": 1.0,
+      "covered_points": 1172789,
+      "raw_points": 1172789,
+      "room_id": "Area_4/hallway_4"
+    },
+    {
+      "batches": 37,
+      "coverage": 1.0,
+      "covered_points": 147099,
+      "raw_points": 147099,
+      "room_id": "Area_4/hallway_6"
+    },
+    {
+      "batches": 264,
+      "coverage": 1.0,
+      "covered_points": 1072201,
+      "raw_points": 1072201,
+      "room_id": "Area_4/office_10"
+    },
+    {
+      "batches": 173,
+      "coverage": 1.0,
+      "covered_points": 702596,
+      "raw_points": 702596,
+      "room_id": "Area_4/office_15"
+    },
+    {
+      "batches": 527,
+      "coverage": 1.0,
+      "covered_points": 2145926,
+      "raw_points": 2145926,
+      "room_id": "Area_4/office_16"
+    },
+    {
+      "batches": 186,
+      "coverage": 1.0,
+      "covered_points": 753094,
+      "raw_points": 753094,
+      "room_id": "Area_4/office_18"
+    },
+    {
+      "batches": 224,
+      "coverage": 1.0,
+      "covered_points": 909214,
+      "raw_points": 909214,
+      "room_id": "Area_4/office_20"
+    },
+    {
+      "batches": 132,
+      "coverage": 1.0,
+      "covered_points": 536617,
+      "raw_points": 536617,
+      "room_id": "Area_6/copyRoom_1"
+    },
+    {
+      "batches": 321,
+      "coverage": 1.0,
+      "covered_points": 1304868,
+      "raw_points": 1304868,
+      "room_id": "Area_6/lounge_1"
+    },
+    {
+      "batches": 192,
+      "coverage": 1.0,
+      "covered_points": 778459,
+      "raw_points": 778459,
+      "room_id": "Area_6/office_10"
+    },
+    {
+      "batches": 139,
+      "coverage": 1.0,
+      "covered_points": 563893,
+      "raw_points": 563893,
+      "room_id": "Area_6/office_11"
+    },
+    {
+      "batches": 116,
+      "coverage": 1.0,
+      "covered_points": 471408,
+      "raw_points": 471408,
+      "room_id": "Area_6/office_14"
+    },
+    {
+      "batches": 126,
+      "coverage": 1.0,
+      "covered_points": 511794,
+      "raw_points": 511794,
+      "room_id": "Area_6/office_15"
+    },
+    {
+      "batches": 191,
+      "coverage": 1.0,
+      "covered_points": 774438,
+      "raw_points": 774438,
+      "room_id": "Area_6/office_2"
+    },
+    {
+      "batches": 130,
+      "coverage": 1.0,
+      "covered_points": 527493,
+      "raw_points": 527493,
+      "room_id": "Area_6/office_20"
+    },
+    {
+      "batches": 130,
+      "coverage": 1.0,
+      "covered_points": 526365,
+      "raw_points": 526365,
+      "room_id": "Area_6/office_31"
+    },
+    {
+      "batches": 188,
+      "coverage": 1.0,
+      "covered_points": 763454,
+      "raw_points": 763454,
+      "room_id": "Area_6/office_4"
+    }
+  ],
+  "split": "val"
+}

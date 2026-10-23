@@ -1,0 +1,10 @@
+{
+  "encoder_checkpoint": "/home/work/minki/pix2point/runs/distill-area3-seed0/encoder.pt",
+  "encoder_sha256": "78913bf92c24c582c6cc661714c4045e3faa9b9d63c48795651ccf02f515cba3",
+  "epochs": 30,
+  "kind": "REAL_DISTILL",
+  "mode": "distill",
+  "params": 1078528,
+  "status": "complete",
+  "train_rooms": 16
+}

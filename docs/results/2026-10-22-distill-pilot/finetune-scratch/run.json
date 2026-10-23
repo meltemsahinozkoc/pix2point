@@ -1,0 +1,11 @@
+{
+  "init": {
+    "init_encoder": null,
+    "note": "scratch control: encoder randomly initialised with this seed"
+  },
+  "kind": "REAL_FINETUNE",
+  "mode": "finetune",
+  "params": 983181,
+  "split": "val",
+  "status": "complete"
+}

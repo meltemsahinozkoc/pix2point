@@ -1,0 +1,82 @@
+{
+  "runs": [
+    {
+      "run": "nick-scratch-25-seed0",
+      "source_commit": "debfbb52d265ffbf97e04da5e7646b1d8a24a123",
+      "source_clean": true,
+      "same_source_bytes": true,
+      "same_manifest": true,
+      "only_config_diffs_from_dynamic25": {}
+    },
+    {
+      "run": "nick-scratch-25-local-seed0",
+      "source_commit": "debfbb52d265ffbf97e04da5e7646b1d8a24a123",
+      "source_clean": true,
+      "same_source_bytes": true,
+      "same_manifest": true,
+      "only_config_diffs_from_dynamic25": {
+        "graph_mode": [
+          "dynamic",
+          "geometry_limited"
+        ],
+        "output_dir": [
+          "runs/nick-scratch-25-seed0",
+          "runs/nick-scratch-25-local-seed0"
+        ]
+      }
+    },
+    {
+      "run": "nick-scratch-25-static-seed0",
+      "source_commit": "debfbb52d265ffbf97e04da5e7646b1d8a24a123",
+      "source_clean": true,
+      "same_source_bytes": true,
+      "same_manifest": true,
+      "only_config_diffs_from_dynamic25": {
+        "graph_mode": [
+          "dynamic",
+          "static_xyz"
+        ],
+        "output_dir": [
+          "runs/nick-scratch-25-seed0",
+          "runs/nick-scratch-25-static-seed0"
+        ]
+      }
+    },
+    {
+      "run": "nick-scratch-100-seed0",
+      "source_commit": "debfbb52d265ffbf97e04da5e7646b1d8a24a123",
+      "source_clean": true,
+      "same_source_bytes": true,
+      "same_manifest": true,
+      "only_config_diffs_from_dynamic25": {
+        "label_fraction": [
+          0.25,
+          1.0
+        ],
+        "output_dir": [
+          "runs/nick-scratch-25-seed0",
+          "runs/nick-scratch-100-seed0"
+        ]
+      }
+    }
+  ],
+  "val_raw_points": 39241568,
+  "val_ground_truth_classes": 13,
+  "val_class_counts": {
+    "ceiling": 7454923,
+    "floor": 6138232,
+    "wall": 10119078,
+    "beam": 1090309,
+    "column": 910405,
+    "window": 745778,
+    "door": 1786582,
+    "table": 1407456,
+    "chair": 1244618,
+    "sofa": 334741,
+    "bookcase": 2036895,
+    "board": 504912,
+    "clutter": 5467639
+  },
+  "test_cache_exists": false,
+  "interpretation": "100% dynamic is a fixed-update label-budget control; no graph-policy x label-budget interaction claim."
+}

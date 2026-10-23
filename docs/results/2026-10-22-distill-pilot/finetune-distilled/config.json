@@ -1,0 +1,23 @@
+{
+  "batch_size": 4,
+  "block_size": 1.5,
+  "cache_root": "/home/work/minki/pix2point_data/S3DIS/pix2point-cache",
+  "data_root": "/home/work/minki/pix2point_data/S3DIS/Stanford3dDataset_v1.2",
+  "device": "cuda",
+  "dropout": 0.5,
+  "emb_dims": 1024,
+  "epochs": 30,
+  "graph_mode": "dynamic",
+  "init_encoder": "runs/distill-area3-seed0/encoder.pt",
+  "k": 20,
+  "kind": "REAL_FINETUNE",
+  "label_fraction": 0.25,
+  "lr": 0.001,
+  "num_points": 1024,
+  "output_dir": "runs/finetune-distilled-area3-25-seed0",
+  "seed": 0,
+  "split_seed": 0,
+  "steps_per_epoch": 100,
+  "val_fraction": 0.2,
+  "voxel_size": 0.02
+}
