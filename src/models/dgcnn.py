@@ -63,7 +63,7 @@ class DGCNNEncoder(nn.Module):
 
     def __init__(self, in_channels: int = 6, k: int = 20, emb_dims: int = 1024, knn_channels: int = 3):
         super().__init__()
-        self.k, self.knn_channels = k, knn_channels
+        self.in_channels, self.k, self.emb_dims, self.knn_channels = in_channels, k, emb_dims, knn_channels
         self.ec1 = nn.Sequential(_cbr(2 * in_channels, 64, 2), _cbr(64, 64, 2))
         self.ec2 = nn.Sequential(_cbr(128, 64, 2), _cbr(64, 64, 2))
         self.ec3 = _cbr(128, 64, 2)
@@ -78,6 +78,9 @@ class DGCNNEncoder(nn.Module):
         local = torch.cat((x1, x2, x3), dim=1)                                                   # (B, 192, N)
         g = self.glob(local).max(dim=-1, keepdim=True)[0]                                        # (B, emb, 1)
         return self.head(torch.cat((g.expand(-1, -1, N), local), dim=1))
+
+    def config(self) -> dict:
+        return dict(in_channels=self.in_channels, k=self.k, emb_dims=self.emb_dims, knn_channels=self.knn_channels)
 
 
 class DGCNNSeg(nn.Module):

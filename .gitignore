@@ -9,6 +9,8 @@
 *.pth
 __pycache__/
 .pytest_cache/
+_mso/
+runs/
 
 .ipynb_checkpoints
 
