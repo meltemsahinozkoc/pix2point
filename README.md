@@ -1,6 +1,6 @@
 # Aligned data generation
 
-Create **DINOv2-S teacher features for S3DIS points across all of Area 3**. During distillation, the student reads XYZ + RGB and the matching cached teacher targets.
+Create **DINOv2-S teacher features for S3DIS points in Area 3**. During distillation, the student reads XYZ + RGB and the matching cached teacher targets.
 
 ## 1. Required data and environment
 
@@ -42,7 +42,7 @@ bash scripts/setup_aligned_data.sh "$DB_ROOT"
 
 This installs the package using [`pyproject.toml`](pyproject.toml), downloads the pinned official [DINOv2-S](https://github.com/facebookresearch/dinov2) (`dinov2_vits14`), and checks it with a CPU forward pass. Weights are stored in `$DB_ROOT/torch_hub/checkpoints/`; the setup report is `$DB_ROOT/torch_hub/setup.json`. First setup needs internet access. Later runs reuse the downloaded model.
 
-## 3. Generate all Area 3 aligned data
+## 3. Generate Area 3 aligned data
 
 ```bash
 bash scripts/generate_area3.sh "$DB_ROOT" --device cuda:0
@@ -66,9 +66,20 @@ Outputs:
 | `pix2point/teacher/Area_3/<room>/` | Teacher targets, validity mask, view counts, geometry, feature maps |
 | `pix2point/teacher/Area_3/index.json` | Every room's status, paths, counts, and verification hashes |
 
-The complete dataset yields **21 teacher caches**. `hallway_5` and `storage_2` have no RGB/depth/pose files under their room IDs, so they are skipped before geometry and visibility checks. Their point arrays are prepared and their index status is `NO_REGISTERED_VIEWS`. Cache generation includes validation rooms; your training code chooses the split.
+The current pipeline prepares point arrays for **all 23 rooms** and creates **21 teacher caches**. It skips `hallway_5` and `storage_2` with status `NO_REGISTERED_VIEWS` because of the image-selection limitation below. Cache generation includes validation rooms; your training code chooses the split.
 
-Rerun the same command to reuse completed compatible rooms. Missing input files or partial/conflicting cache files produce an error; the script does not delete them. The complete index is published only after all rooms pass.
+Rerun the same command to reuse completed compatible rooms. Missing input files or partial/conflicting cache files produce an error; the script does not delete them. The complete index records verified caches and the two skipped rooms.
+
+### Why two rooms are skipped
+
+An image's room name identifies **where the camera is**, as defined in the [Stanford2D3DS README](https://github.com/alexsax/2D-3D-Semantics#2d-modalities). The image can also show a neighboring room. We verified these examples using projection, depth, and semantic labels:
+
+- `hallway_5` is visible in images named `lounge_1`.
+- `storage_2` is visible in images named `conferenceRoom_1`.
+
+The current [image-selection code](src/aligned_data/pipeline.py) only accepts images whose room name matches the point-cloud room. It therefore skips these two rooms before checking geometry. **`NO_REGISTERED_VIEWS` does not mean that no usable images exist.** Supporting these rooms requires selecting images from other rooms in the same Area and checking their projection and depth visibility; this is not implemented yet.
+
+The missing `Area_3/hallway_5` images were also reported in [upstream issue #44](https://github.com/alexsax/2D-3D-Semantics/issues/44). Our archive matches the [official MD5 checksum](https://github.com/alexsax/2D-3D-Semantics/wiki/Checksum-Values-for-Data), and the extracted RGB/depth/pose filename lists match the archive. The original archive also contains no files named for these two rooms.
 
 ## Read targets during training
 
