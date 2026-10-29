@@ -13,6 +13,64 @@ This framework runs **cached distillation → encoder transfer → supervised fi
 
 DITR's image-based `DefaultDistiller` is replaced by the cache adapter. `CachedTrainer` subclasses the official trainer and changes only the empty-target step: it skips model, BatchNorm, optimizer and scheduler updates and logs `skipped_batch`. The preserved student receives XYZ + RGB, constructs its first kNN graph from XYZ and later graphs from learned features. It is not DITR's original PTv3 backbone.
 
+## Install the data
+
+Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Redivis may require sign-in and access approval. Use original S3DIS v1.2 coordinates; the separate `Aligned_Version` is rotated and does not match the camera geometry used here. Keep all 23 Area 3 annotation folders and complete RGB, depth and pose folders:
+
+```text
+/path/to/your/DB/
+├── S3DIS/Stanford3dDataset_v1.2/Area_3/<room>/Annotations/*.txt
+└── Stanford2D3DS/area_3/data/
+    ├── rgb/*.png
+    ├── depth/*.png
+    └── pose/*.json
+```
+
+XYZ comes from S3DIS, so the 2D dataset's `no_xyz` archive is sufficient. Check the top-level archive folders, then extract into your storage directory without removing path components:
+
+```bash
+export DB_ROOT=/path/to/your/DB
+export DOWNLOAD_ROOT=/path/to/your/downloads
+unzip -l "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" | head -20
+tar -tf "$DOWNLOAD_ROOT/area_3_no_xyz.tar" | head -20
+mkdir -p "$DB_ROOT/S3DIS" "$DB_ROOT/Stanford2D3DS"
+unzip "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" -d "$DB_ROOT/S3DIS"
+tar -xf "$DOWNLOAD_ROOT/area_3_no_xyz.tar" -C "$DB_ROOT/Stanford2D3DS"
+```
+
+The target folders are `S3DIS/Stanford3dDataset_v1.2/Area_3` and `Stanford2D3DS/area_3/data`. If an archive adds an outer wrapper directory, move its extracted dataset folder to match the layout above. The scripts use this layout and do not download datasets.
+
+## Generate the teacher cache
+
+From this training checkout, create a separate pinned preprocessing checkout and environment:
+
+```bash
+export PIX2POINT_ROOT="$PWD"
+export DB_ROOT=/path/to/your/DB
+export PREP_ROOT="$(dirname "$PIX2POINT_ROOT")/pix2point-aligned"
+git clone --branch aligned-data-generation --single-branch \
+  https://github.com/meltemsahinozkoc/pix2point.git "$PREP_ROOT"
+git -C "$PREP_ROOT" checkout --detach c95092d66d54cf835fadbac62f23388a174a0542
+python3.11 -m venv "$PREP_ROOT/.venv"
+export PREP_PYTHON="$PREP_ROOT/.venv/bin/python"
+"$PREP_PYTHON" -m pip install 'numpy<2'
+"$PREP_PYTHON" -m pip install torch==2.4.1 torchvision==0.19.1 \
+  --index-url https://download.pytorch.org/whl/cu124
+PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/setup_aligned_data.sh" "$DB_ROOT"
+PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/generate_area3.sh" "$DB_ROOT" --device cuda:0
+```
+
+The [PyTorch wheel command](https://pytorch.org/get-started/previous-versions/#v241) targets the checked CUDA 12.4 stack. Setup downloads pinned official DINOv2-S (`dinov2_vits14`, code `7764ea0f`), freezes it and checks a CPU forward pass. Weights and their setup record go under `$DB_ROOT/torch_hub/`.
+
+Generation saves stable point rows, projects raw XYZ into cameras, checks depth visibility, extracts 384×37×37 image feature maps, bilinearly samples visible point features, averages views, L2-normalizes and verifies each cache. It processes the complete 23-room / 3,704-image input. It creates 21 teacher caches; `hallway_5` and `storage_2` have source arrays but no cache because the current selector uses matching camera-room names. Neighboring-room images are not used. Both rooms are held out in the supplied training split. Repeating generation reuses compatible completed rooms; conflicting or partial outputs fail for inspection.
+
+```bash
+export S3DIS_CACHE_ROOT="$DB_ROOT/pix2point/room_arrays"
+export ALIGNED_INDEX="$DB_ROOT/pix2point/teacher/Area_3/index.json"
+```
+
+These paths connect the generated arrays and verified cache index to training. Keep the teacher arrays, metadata and `verification.json` together. For existing copied caches, rebase the index's `root` paths and preserve verified metadata bytes; see the runbook.
+
 ## Setup
 
 Use Linux, Python 3.11, a CUDA GPU and a CUDA 12.4 toolkit/compiler for the pinned upstream extensions. The [official setup](https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/README.md#dependencies) uses `uv`; its [locked dependencies](https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/pyproject.toml) include PyTorch 2.4.1+cu124, torchvision 0.19.1+cu124, Pointops, FlashAttention, spconv and PyG. These imports remain necessary even though this student is DGCNN.
@@ -52,7 +110,7 @@ export CUDA_VISIBLE_DEVICES=0
 
 The teacher index has a `rooms` list. Each requested training room needs a `VERIFIED` record with `room_id`, `root`, `metadata_sha256` and `verification_sha256`. For copied caches, save a new index with `root` values relative to that index, or absolute paths on your machine. Rebase only those index paths; preserve the cache metadata/verification bytes and matching source arrays. Training does not depend on old image paths stored as provenance. Do not regenerate features merely to change storage paths.
 
-To prepare caches separately, use the [aligned-data-generation branch](https://github.com/meltemsahinozkoc/pix2point/tree/aligned-data-generation). Its preprocessing package is intentionally not bundled into this training adapter.
+The [cache generation steps above](#generate-the-teacher-cache) use the separate, pinned preprocessing checkout.
 
 ## Training, scratch and evaluation
 
