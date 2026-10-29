@@ -75,6 +75,8 @@ Compute metrics from a confusion matrix over the declared evaluation points. For
 
 For each reported attempt, save the code commit, contributor, seed, environment, actual commands, configuration, room/view lists, logs, and checkpoints. Preserve separate distillation and fine-tuning curves, validation metric output, teacher-match coverage, and the source of every figure. Record actual training duration and hardware; include memory measurements if already available.
 
+A separate [cached DITR / DGCNN framework](docs/cached_dgcnn_baseline.md) reuses the original DINO in the Room trainer with the precomputed dense DINOv2-S cache and Meltem's preserved student. It includes portable setup, distillation, strict encoder transfer, fine-tuning, a matched scratch command, and full-room evaluation.
+
 The midterm pilot (Minki, October 22, 2026) is recorded in [`docs/results/2026-10-22-distill-pilot/`](docs/results/2026-10-22-distill-pilot/). Commands, design decisions and limitations are in the [distillation runbook](docs/distillation_runbook.md); the student model is described in [`docs/dgcnn_student.md`](docs/dgcnn_student.md).
 
 | Evidence | Status |
@@ -93,6 +95,108 @@ The report should cite DGCNN, DINOv2, DINO in the Room, and the dataset as relev
 Each member will define an individual research question grounded in the shared baseline and midterm findings. Record the question, hypothesis, controlled comparison, metric, compute scope, and owner before running the associated study. Specific questions and assignments are not yet decided.
 
 The earlier scratch-versus-distilled comparison and 25%/100% label budgets remain possible experiments to consider during that planning. They are not four required midterm runs or a fixed post-midterm experiment list.
+
+## Reproduce the cached DITR / DGCNN framework
+
+This framework uses the **original DINO in the Room trainer** with the precomputed dense DINOv2-S caches and Meltem's preserved DGCNN. Main's existing distillation code remains available. The [detailed runbook](docs/cached_dgcnn_baseline.md) explains environment requirements, settings, resume, outputs and metrics.
+
+### Install the data
+
+Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Redivis may require sign-in and access approval. Use original S3DIS v1.2 coordinates; the separate `Aligned_Version` is rotated and does not match the camera geometry used here. Keep all 23 Area 3 annotation folders and complete RGB, depth and pose folders:
+
+```text
+/path/to/your/DB/
+├── S3DIS/Stanford3dDataset_v1.2/Area_3/<room>/Annotations/*.txt
+└── Stanford2D3DS/area_3/data/
+    ├── rgb/*.png
+    ├── depth/*.png
+    └── pose/*.json
+```
+
+XYZ comes from S3DIS, so the 2D dataset's `no_xyz` archive is sufficient. Check the top-level archive folders, then extract into your storage directory without removing path components:
+
+```bash
+export DB_ROOT=/path/to/your/DB
+export DOWNLOAD_ROOT=/path/to/your/downloads
+unzip -l "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" | head -20
+tar -tf "$DOWNLOAD_ROOT/area_3_no_xyz.tar" | head -20
+mkdir -p "$DB_ROOT/S3DIS" "$DB_ROOT/Stanford2D3DS"
+unzip "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" -d "$DB_ROOT/S3DIS"
+tar -xf "$DOWNLOAD_ROOT/area_3_no_xyz.tar" -C "$DB_ROOT/Stanford2D3DS"
+```
+
+The target folders are `S3DIS/Stanford3dDataset_v1.2/Area_3` and `Stanford2D3DS/area_3/data`. If an archive adds an outer wrapper directory, move its extracted dataset folder to match the layout above. The scripts use this layout and do not download datasets.
+
+### Generate the teacher cache
+
+From this training checkout, create a separate pinned preprocessing checkout and environment:
+
+```bash
+export PIX2POINT_ROOT="$PWD"
+export DB_ROOT=/path/to/your/DB
+export PREP_ROOT="$(dirname "$PIX2POINT_ROOT")/pix2point-aligned"
+git clone --branch aligned-data-generation --single-branch \
+  https://github.com/meltemsahinozkoc/pix2point.git "$PREP_ROOT"
+git -C "$PREP_ROOT" checkout --detach c95092d66d54cf835fadbac62f23388a174a0542
+python3.11 -m venv "$PREP_ROOT/.venv"
+export PREP_PYTHON="$PREP_ROOT/.venv/bin/python"
+"$PREP_PYTHON" -m pip install 'numpy<2'
+"$PREP_PYTHON" -m pip install torch==2.4.1 torchvision==0.19.1 \
+  --index-url https://download.pytorch.org/whl/cu124
+PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/setup_aligned_data.sh" "$DB_ROOT"
+PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/generate_area3.sh" "$DB_ROOT" --device cuda:0
+```
+
+The [PyTorch wheel command](https://pytorch.org/get-started/previous-versions/#v241) targets the checked CUDA 12.4 stack. Setup downloads pinned official DINOv2-S (`dinov2_vits14`, code `7764ea0f`), freezes it and checks a CPU forward pass. Weights and their setup record go under `$DB_ROOT/torch_hub/`.
+
+Generation saves stable point rows, projects raw XYZ into cameras, checks depth visibility, extracts 384×37×37 image feature maps, bilinearly samples visible point features, averages views, L2-normalizes and verifies each cache. It processes the complete 23-room / 3,704-image input. It creates 21 teacher caches; `hallway_5` and `storage_2` have source arrays but no cache because the current selector uses matching camera-room names. Neighboring-room images are not used. Both rooms are held out in the supplied training split. Repeating generation reuses compatible completed rooms; conflicting or partial outputs fail for inspection.
+
+```bash
+export S3DIS_CACHE_ROOT="$DB_ROOT/pix2point/room_arrays"
+export ALIGNED_INDEX="$DB_ROOT/pix2point/teacher/Area_3/index.json"
+```
+
+These paths connect the generated arrays and verified cache index to training. Keep the teacher arrays, metadata and `verification.json` together. For existing copied caches, rebase the index's `root` paths and preserve verified metadata bytes; see the runbook.
+
+### Train and evaluate
+
+Prepare the pinned official DITR environment with CUDA 12.4 available and `uv` installed:
+
+```bash
+export DITR_ROOT=/path/to/ditr
+git clone https://github.com/RWTHVision/ditr.git "$DITR_ROOT"
+git -C "$DITR_ROOT" checkout --detach f66d1dadb82e97ded7750567a043e4783305b01c
+uv sync --locked --project "$DITR_ROOT" --python 3.11
+export PYTHON="$DITR_ROOT/.venv/bin/python"
+bash "$PIX2POINT_ROOT/scripts/setup_cached_dgcnn.sh" \
+  --ditr-root "$DITR_ROOT" --python "$PYTHON" --install
+
+export S3DIS_SPLIT="$PIX2POINT_ROOT/configs/cached_dgcnn/area3_18train_5val.json"
+export RUN_ROOT="$DB_ROOT/pix2point-runs/cached-dgcnn-seed0"
+export DISTILL_RUN="$RUN_ROOT/distill"
+export FINETUNE_RUN="$RUN_ROOT/finetune"
+export SCRATCH_RUN="$RUN_ROOT/scratch"
+export CUDA_VISIBLE_DEVICES=0
+"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/distill.py"
+export DISTILLED_ENCODER="$DISTILL_RUN/model/encoder_last.pth"
+"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/finetune.py"
+"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/scratch.py"
+export SEGMENTATION_CHECKPOINT="$FINETUNE_RUN/model/model_best.pth"
+export EVAL_RUN="$RUN_ROOT/evaluate-finetune"
+"$PYTHON" -m ditr_dgcnn test --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/evaluate.py"
+```
+
+The pipeline is **cache → masked cosine distillation → strict encoder transfer → supervised cross-entropy fine-tuning → full-room evaluation**. Scratch uses the same supervised settings with a fresh encoder/classifier. To evaluate scratch, set `SEGMENTATION_CHECKPOINT="$SCRATCH_RUN/model/model_best.pth"` and a new `EVAL_RUN`, then repeat the test command. All stages use the same 18 training rooms and five held-out validation rooms; no Area 5 data is used. Student training never runs DINOv2. Scratch performance for this adapter has not yet been measured.
+
+| Code | Responsibility |
+|---|---|
+| Preprocessing checkout: `aligned_data/{rooms,geometry,teacher,pipeline,batch}.py` | Point IDs, projection/visibility, frozen teacher, target aggregation, verified area generation |
+| `src/ditr_dgcnn/{cache,data}.py` | Dense target lookup by original point ID, sampled blocks and complete room fragments |
+| `src/ditr_dgcnn/{model,trainer,checkpoint,runtime}.py` | DGCNN integration, empty-target skip, strict transfer, original DITR lifecycle |
+| `src/ditr_dgcnn/_vendor/` | Unchanged Meltem model/sampler source and provenance |
+| `configs/cached_dgcnn/` and `ditr_dgcnn.metrics` | Shared split/settings, stage entry configs and independently checked full-room metrics |
+
+Datasets, caches, weights, checkpoints and training/evaluation outputs stay on your storage disk, outside Git. The runbook includes resume and test commands, the historical adapter result, and the distinction between block validation and full-room metrics.
 
 ## Team
 
