@@ -160,6 +160,45 @@ def _validate_match(match, row, n):
     return ids, uv
 
 
+def _reuse_feature_cache(config, output, geometry_hash):
+    """Validate an existing feature cache before returning its metadata."""
+    cache = AlignedTeacherCache(output, room_cache=config["room_cache"])
+    if (cache.metadata.get("stage_signature") != _signature(config, features=True)
+            or cache.metadata.get("geometry_manifest_sha256") != geometry_hash):
+        raise ValueError("Existing teacher cache belongs to a different configuration")
+    cache.validate_artifacts()
+    if sha256(output / "views.json") != cache.metadata.get("views_sha256"):
+        raise ValueError("Existing teacher cache views.json SHA256 mismatch")
+    for row in json.loads((output / "views.json").read_text()):
+        if sha256(output / row["feature_map"]) != row["feature_map_sha256"]:
+            raise ValueError("Existing teacher feature map SHA256 mismatch")
+    return cache.metadata
+
+
+def _write_dense_targets(output, sums, counts, chunk_points):
+    """Write mean-then-L2 targets and their original-row lookup arrays."""
+    n, channels = sums.shape
+    valid = counts > 0
+    features = np.lib.format.open_memmap(output / "teacher_features.npy", mode="w+",
+                                         dtype=np.float16, shape=(n, channels))
+    for start in range(0, n, chunk_points):
+        stop = min(n, start + chunk_points)
+        keep = valid[start:stop]
+        block = sums[start:stop] / np.maximum(counts[start:stop, None], 1)
+        norms = np.linalg.norm(block, axis=1)
+        if np.any(keep & (~np.isfinite(norms) | (norms <= 1e-8))):
+            raise ValueError("Observed point has zero or non-finite teacher aggregate")
+        block[~keep] = 0
+        block[keep] /= norms[keep, None]
+        features[start:stop] = block
+    features.flush()
+    del features
+    for name, array in (("point_ids", np.arange(n, dtype=np.int32)),
+                        ("valid_mask", valid), ("view_counts", counts)):
+        np.save(output / f"{name}.npy", array, allow_pickle=False)
+    return valid
+
+
 def build_features(config):
     """Read completed geometry, extract feature maps, and aggregate point targets."""
     config = validate_config(config)
@@ -168,17 +207,7 @@ def build_features(config):
     geometry = _saved_geometry(config, xyz, images, source)
     geometry_hash = sha256(output / "geometry.json")
     if (output / "metadata.json").exists():
-        cache = AlignedTeacherCache(output, room_cache=config["room_cache"])
-        if (cache.metadata.get("stage_signature") != _signature(config, features=True)
-                or cache.metadata.get("geometry_manifest_sha256") != geometry_hash):
-            raise ValueError("Existing teacher cache belongs to a different configuration")
-        cache.validate_artifacts()
-        if sha256(output / "views.json") != cache.metadata.get("views_sha256"):
-            raise ValueError("Existing teacher cache views.json SHA256 mismatch")
-        for row in json.loads((output / "views.json").read_text()):
-            if sha256(output / row["feature_map"]) != row["feature_map_sha256"]:
-                raise ValueError("Existing teacher feature map SHA256 mismatch")
-        return cache.metadata
+        return _reuse_feature_cache(config, output, geometry_hash)
     for name in ("feature_maps", "teacher_features.npy", "point_ids.npy",
                  "valid_mask.npy", "view_counts.npy", "views.json"):
         if (output / name).exists():
@@ -212,24 +241,8 @@ def build_features(config):
                           feature_map_sha256=sha256(path)))
         print(json.dumps(dict(stage="features", view=row["view_id"] + 1,
                               total=len(images), visible_points=len(ids))), flush=True)
-    valid = counts > 0
-    features = np.lib.format.open_memmap(output / "teacher_features.npy", mode="w+",
-                                         dtype=np.float16, shape=(n, channels))
-    for start in range(0, n, config["chunk_points"]):
-        stop = min(n, start + config["chunk_points"])
-        keep = valid[start:stop]
-        block = sums[start:stop] / np.maximum(counts[start:stop, None], 1)
-        norms = np.linalg.norm(block, axis=1)
-        if np.any(keep & (~np.isfinite(norms) | (norms <= 1e-8))):
-            raise ValueError("Observed point has zero or non-finite teacher aggregate")
-        block[~keep] = 0
-        block[keep] /= norms[keep, None]
-        features[start:stop] = block
-    features.flush()
-    del features, sums
-    for name, array in (("point_ids", np.arange(n, dtype=np.int32)),
-                        ("valid_mask", valid), ("view_counts", counts)):
-        np.save(output / f"{name}.npy", array, allow_pickle=False)
+    valid = _write_dense_targets(output, sums, counts, config["chunk_points"])
+    del sums
     write_json(output / "views.json", views)
     labels = np.load(Path(config["room_cache"]) / "labels.npy", mmap_mode="r", allow_pickle=False)
     classes = room_meta.get("class_names", CLASSES)
