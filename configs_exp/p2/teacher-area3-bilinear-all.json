@@ -1,0 +1,25 @@
+{
+  "kind": "REAL_TEACHER_TARGETS",
+  "cache_root": "/home/work/minki/pix2point_data/S3DIS/pix2point-cache",
+  "split_seed": 0,
+  "val_fraction": 0.2,
+  "stanford2d3ds_root": "/home/work/minki/pix2point_data/Stanford2D3DS",
+  "areas": [
+    "Area_3"
+  ],
+  "splits": [
+    "train_pool",
+    "val"
+  ],
+  "feature_root": "/home/work/minki/pix2point_data/Stanford2D3DS/teacher-features/dinov2_vits14_518",
+  "target_root": "/home/work/minki/pix2point_data/Stanford2D3DS/teacher-targets/p2-bilinear-all",
+  "image_size": 518,
+  "amp": true,
+  "batch_size": 16,
+  "camera_convention": "w2c_opencv",
+  "depth_tolerance_m": 0.1,
+  "candidate_views": "same_room",
+  "patch_assignment": "bilinear",
+  "aggregation": "mean",
+  "device": "cuda"
+}

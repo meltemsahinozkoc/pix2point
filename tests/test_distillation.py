@@ -350,3 +350,173 @@ def test_synthetic_end_to_end_pipeline(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Area_5"):
         finetune.run(finetune_path, {**fconfig, "output_dir": str(tmp_path / "runs/test")},
                      checkpoint=fout / "best.pt", split="test")
+
+def _p2_policy(**overrides):
+    policy = {"candidate_views": "same_room", "patch_assignment": "direct", "view_selection": "all",
+              "reliability": "none", "aggregation": "mean", "max_views": None,
+              "consistency_min_cosine": 0.5, "selection_seed": 0}
+    policy.update(overrides)
+    return policy
+
+
+def _two_view_scene():
+    pre = Preprocess(image_size=56)
+    xyz = np.array([[1.0, 0.5, 1.5]])
+    v0, v1 = rt(OPENCV_FORWARD_Y, [1., -2., 1.5]), rt(OPENCV_BACKWARD_Y, [1., 2.6, 1.5])
+    cameras = [(K, v0, _depth_from(xyz, v0)), (K, v1, _depth_from(xyz, v1))]
+    return pre, xyz, cameras
+
+
+def test_bilinear_centers_and_halfway_split():
+    from distillation.p2 import bilinear_support
+    row = np.array([0.5, 1.5, 3.5, 0.5])
+    col = np.array([0.5, 1.5, 3.5, 1.0])
+    r0, c0, r1, c1, w00, w01, w10, w11 = bilinear_support(row, col, 4)
+    assert r0[:3].tolist() == [0, 1, 3] and c0[:3].tolist() == [0, 1, 3]
+    assert np.allclose(w00[:3], 1) and np.allclose(w01[:3] + w10[:3] + w11[:3], 0)
+    assert (r0[3], c0[3], c1[3]) == (0, 0, 1)
+    assert w00[3] == pytest.approx(0.5) and w01[3] == pytest.approx(0.5)
+    assert w10[3] == pytest.approx(0) and w11[3] == pytest.approx(0)
+
+
+def test_patch_and_view_reliability_ends():
+    from distillation.p2 import patch_reliability, view_reliability
+    assert patch_reliability(np.array([1.5]), np.array([2.5]), 4)[0] == pytest.approx(1)
+    assert patch_reliability(np.array([1.0]), np.array([2.0]), 4)[0] == pytest.approx(0, abs=1e-6)
+    assert view_reliability(np.array([0.0]), 0.1)[0] == pytest.approx(1)
+    assert view_reliability(np.array([0.1]), 0.1)[0] == pytest.approx(0)
+
+
+def test_p2_direct_policy_matches_baseline_targets():
+    pre, xyz, cameras = _two_view_scene()
+    feats = np.random.default_rng(2).standard_normal((2, 384, 4, 4)).astype(np.float32)
+    base = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1)
+    other = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1, policy=_p2_policy())
+    assert base["valid"].tolist() == other["valid"].tolist()
+    assert np.allclose(base["target"].astype(np.float32), other["target"].astype(np.float32), atol=2e-3)
+
+
+def test_consistency_keeps_one_view_when_features_oppose():
+    pre, xyz, cameras = _two_view_scene()
+    feats = np.zeros((2, 384, 4, 4), np.float32)
+    feats[0, 0], feats[1, 0] = 1., -1.
+    result = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1,
+                                policy=_p2_policy(view_selection="consistency"))
+    assert result["n_views"].tolist() == [1]
+    assert result["valid"].tolist() == [True]
+    assert np.allclose(np.linalg.norm(result["target"][0].astype(np.float32)), 1, atol=2e-3)
+
+
+def test_random_view_cap_is_deterministic():
+    pre, xyz, cameras = _two_view_scene()
+    feats = np.random.default_rng(4).standard_normal((2, 384, 4, 4)).astype(np.float32)
+    policy = _p2_policy(view_selection="random", max_views=1)
+    first = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1, policy=policy)
+    second = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1, policy=policy)
+    assert first["n_views"].tolist() == [1]
+    assert np.array_equal(first["target"], second["target"])
+    assert np.array_equal(first["obs_view"], second["obs_view"])
+
+
+def test_joint_reliability_drops_a_boundary_observation():
+    pre = Preprocess(image_size=56)
+    xyz = np.array([[1.0, 0.5, 1.5]])
+    pose = rt(OPENCV_FORWARD_Y, [1., -2., 1.5])
+    uv, z = s2d.project(xyz, K, pose, "w2c_opencv")
+    depth = _depth_from(xyz, pose)
+    r, c = int(uv[0, 1]), int(uv[0, 0])
+    depth[r, c] = np.float32(z[0] - 0.1)
+    feats = np.random.default_rng(5).standard_normal((1, 384, 4, 4)).astype(np.float32)
+    policy = _p2_policy(reliability="joint", aggregation="weighted")
+    result = build_room_targets(xyz, [(K, pose, depth)], feats, pre, "w2c_opencv", 0.1, policy=policy)
+    assert result["valid"].tolist() == [False]
+    assert result["n_views"].tolist() == [0]
+
+
+def test_teacher_config_p2_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "NAS_ROOT", tmp_path)
+    root = tmp_path / "data"
+    root.mkdir()
+    base = {
+        "kind": "SYNTHETIC_SMOKE", "cache_root": str(root / "cache"), "split_seed": 3, "val_fraction": 0.2,
+        "stanford2d3ds_root": str(root / "s2d"), "areas": ["Area_1"], "splits": ["train_pool"],
+        "feature_root": str(root / "features"), "target_root": str(root / "targets"), "image_size": 56,
+        "amp": False, "batch_size": 2, "camera_convention": "w2c_opencv", "depth_tolerance_m": 0.1,
+        "candidate_views": "same_room", "patch_assignment": "direct", "aggregation": "mean", "device": "cpu"}
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps(base))
+    loaded = read_teacher_config(plain)
+    assert loaded["view_selection"] == "all" and loaded["reliability"] == "none"
+    assert loaded["selection_seed"] == 3 and loaded["max_views"] is None
+    bad = dict(base)
+    bad["reliability"] = "patch"
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(bad))
+    with pytest.raises(ValueError, match="aggregation=weighted"):
+        read_teacher_config(path)
+    bilinear = dict(base)
+    bilinear.update(patch_assignment="bilinear", view_selection="random", max_views=2)
+    path.write_text(json.dumps(bilinear))
+    loaded = read_teacher_config(path)
+    assert loaded["patch_assignment"] == "bilinear" and loaded["max_views"] == 2
+
+
+def test_consistency_keeps_every_identical_view():
+    pre = Preprocess(image_size=56)
+    xyz = np.array([[1.0, 0.5, 1.5]])
+    pose = rt(OPENCV_FORWARD_Y, [1., -2., 1.5])
+    depth = _depth_from(xyz, pose)
+    cameras = [(K, pose, depth)] * 3
+    feats = np.zeros((3, 384, 4, 4), np.float32)
+    feats[:, 0] = 1.
+    result = build_room_targets(xyz, cameras, feats, pre, "w2c_opencv", 0.1,
+                                policy=_p2_policy(view_selection="consistency"))
+    assert result["n_views"].tolist() == [3]
+    assert result["valid"].tolist() == [True]
+
+
+def test_consistency_tie_break_uses_the_exact_maximum():
+    from distillation.p2 import selection_mask
+    point = np.array([0, 0])
+    view = np.array([0, 1], np.int32)
+    cosine = np.array([0.4, 0.400001])
+    mask = selection_mask(point, view, cosine, _p2_policy(view_selection="consistency", consistency_min_cosine=0.5))
+    assert mask.tolist() == [False, True]
+
+
+def test_baseline_cache_rejects_a_random_selection_cache():
+    from distillation.pipeline import cached_target_identity, requested_target_identity
+    requested = requested_target_identity({
+        "camera_convention": "w2c_opencv", "depth_tolerance_m": 0.1, "candidate_views": "same_room",
+        "patch_assignment": "direct", "aggregation": "mean", "image_size": 518,
+        "view_selection": "all", "reliability": "none", "max_views": None,
+        "consistency_min_cosine": 0.5, "selection_seed": 0})
+    legacy = {"teacher": {"preprocess": {"image_size": 518}}, "camera_convention": "w2c_opencv",
+              "depth_tolerance_m": 0.1, "candidate_views": "same_room", "patch_assignment": "direct",
+              "aggregation": "mean"}
+    assert cached_target_identity(legacy, requested) == requested
+    random_cache = {**legacy, "view_selection": "random", "max_views": 4, "selection_seed": 0}
+    assert cached_target_identity(random_cache, requested) != requested
+
+
+def test_resume_requires_an_incomplete_run(tmp_path):
+    from distillation.finetune import capture_training_rng, restore_training_rng
+    missing = tmp_path / "missing"
+    with pytest.raises(FileNotFoundError, match="existing incomplete run"):
+        from distillation import finetune
+        finetune._resume_or_reject(missing, resume=True, evaluating=False)
+    with pytest.raises(ValueError, match="cannot be combined"):
+        finetune._resume_or_reject(tmp_path, resume=True, evaluating=True)
+    rng = np.random.default_rng(0)
+    rng.integers(5)
+    torch.manual_seed(0)
+    _ = torch.rand(1)
+    saved = capture_training_rng(rng)
+    nxt = int(rng.integers(1000))
+    torch_nxt = torch.rand(1).clone()
+    other = np.random.default_rng(1)
+    torch.manual_seed(1)
+    restore_training_rng(other, saved)
+    assert int(other.integers(1000)) == nxt
+    assert torch.equal(torch.rand(1), torch_nxt)
+

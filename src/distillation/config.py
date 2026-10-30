@@ -55,20 +55,38 @@ def _check_training(config: dict) -> None:
 
 
 def read_teacher_config(path: str | Path) -> dict:
-    config = _load(path, TEACHER_KEYS, {"REAL_TEACHER_TARGETS", "SYNTHETIC_SMOKE"})
+    optional = {"view_selection": "all", "reliability": "none", "max_views": None,
+                "consistency_min_cosine": 0.5}
+    return _finish_teacher(path, optional)
+
+
+def _finish_teacher(path: str | Path, optional: dict) -> dict:
+    raw = json.loads(Path(path).read_text())
+    unknown = set(raw) - TEACHER_KEYS - set(optional)
+    missing = TEACHER_KEYS - set(raw)
+    if unknown or missing:
+        raise ValueError(f"Config fields differ: missing={missing}, unknown={unknown}")
+    for key, value in optional.items():
+        raw.setdefault(key, value)
+    raw["cache_root"] = str(nas_path(raw["cache_root"]))
     for key in ("stanford2d3ds_root", "feature_root", "target_root"):
-        config[key] = str(nas_path(config[key]))
-    if "Area_5" in config["areas"] or not config["areas"]:
+        raw[key] = str(nas_path(raw[key]))
+    if raw["kind"] not in {"REAL_TEACHER_TARGETS", "SYNTHETIC_SMOKE"}:
+        raise ValueError("kind must be one of ['REAL_TEACHER_TARGETS', 'SYNTHETIC_SMOKE']")
+    if "Area_5" in raw["areas"] or not raw["areas"]:
         raise ValueError("areas must be a nonempty list of training Areas; Area_5 stays untouched")
-    if not set(config["splits"]) <= {"train_pool", "val"}:
+    if not set(raw["splits"]) <= {"train_pool", "val"}:
         raise ValueError("splits may contain only train_pool and val")
-    if config["camera_convention"] not in CAMERA_CONVENTIONS:
+    if raw["camera_convention"] not in CAMERA_CONVENTIONS:
         raise ValueError(f"camera_convention must be one of {CAMERA_CONVENTIONS}")
-    if not (math.isfinite(config["depth_tolerance_m"]) and config["depth_tolerance_m"] > 0):
+    if not (math.isfinite(raw["depth_tolerance_m"]) and raw["depth_tolerance_m"] > 0):
         raise ValueError("depth_tolerance_m must be positive")
-    if (config["candidate_views"], config["patch_assignment"], config["aggregation"]) != ("same_room", "direct", "mean"):
-        raise ValueError("the baseline implements candidate_views=same_room, patch_assignment=direct, aggregation=mean")
-    return config
+    if not isinstance(raw["split_seed"], int) or raw["split_seed"] < 0:
+        raise ValueError("split_seed must be a nonnegative integer")
+    raw["selection_seed"] = raw["split_seed"]
+    from distillation.p2 import validate_policy
+    validate_policy(raw)
+    return raw
 
 
 def read_distill_config(path: str | Path) -> dict:
@@ -99,8 +117,10 @@ def manifest_kind(config: dict) -> str:
 
 
 def _git(*args) -> str:
-    proc = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
-    return proc.stdout.strip() if proc.returncode == 0 else "unavailable"
+    proc = subprocess.run(["git", *args], cwd=REPO, capture_output=True)
+    if proc.returncode != 0:
+        return "unavailable"
+    return proc.stdout.decode("utf-8", errors="replace").strip()
 
 
 def write_provenance(out: Path, config_path: Path, config: dict, extra: dict | None = None) -> dict:

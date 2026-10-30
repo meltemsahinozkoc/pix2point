@@ -63,12 +63,17 @@ class Preprocess:
         return (x - mean) / std
 
 
-def pixel_to_patch(uv: np.ndarray, image_hw: tuple[int, int], pre: Preprocess) -> np.ndarray:
-    """Continuous original-image pixel coords (N, 2) as (u, v) -> integer patch (row, col) (N, 2), direct assignment."""
-    H, W = image_hw
-    col = np.floor(np.asarray(uv[:, 0], np.float64) * pre.image_size / W / pre.patch_size)
-    row = np.floor(np.asarray(uv[:, 1], np.float64) * pre.image_size / H / pre.patch_size)
-    return np.clip(np.stack([row, col], 1), 0, pre.grid - 1).astype(np.int64)
+def patch_coordinates(uv, image_hw, pre):
+    """Continuous original-image pixel coords (N, 2) as (u, v) -> patch coordinates (row, col) before floor."""
+    height, width = image_hw
+    col = np.asarray(uv[:, 0], np.float64) * pre.image_size / width / pre.patch_size
+    row = np.asarray(uv[:, 1], np.float64) * pre.image_size / height / pre.patch_size
+    return np.stack([row, col], 1)
+
+
+def pixel_to_patch(uv, image_hw, pre):
+    """Continuous original-image pixel coords (N, 2) as (u, v) -> integer patch (row, col), direct assignment."""
+    return np.clip(np.floor(patch_coordinates(uv, image_hw, pre)), 0, pre.grid - 1).astype(np.int64)
 
 
 class DinoV2Teacher(nn.Module):

@@ -34,8 +34,14 @@ GATHER_CHUNK = 262_144
 
 def build_room_targets(xyz: np.ndarray, cameras: Iterable[tuple[np.ndarray, np.ndarray, np.ndarray]],
                        features: np.ndarray, pre: Preprocess, convention: str, depth_tolerance: float,
-                       device: str = "cpu", keep_observations: bool = True) -> dict:
+                       device: str = "cpu", keep_observations: bool = True,
+                       policy: dict | None = None) -> dict:
     """xyz (N,3); cameras yields (K, RT, depth (H,W)) per view in feature order; features (V,C,G,G)."""
+    if policy is not None:
+        from distillation.p2 import build_room_targets_p2, is_baseline_policy
+        if not is_baseline_policy(policy):
+            return build_room_targets_p2(
+                xyz, cameras, features, pre, convention, depth_tolerance, device, keep_observations, policy)
     N, V, C = len(xyz), len(features), features.shape[1]
     dev = torch.device(device)
     total = torch.zeros(N, C, dtype=torch.float32, device=dev)

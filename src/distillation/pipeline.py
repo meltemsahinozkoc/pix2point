@@ -90,6 +90,42 @@ def extract_features(config: dict, backbone: torch.nn.Module | None = None, chec
     return summary
 
 
+
+POLICY_FIELDS = ("view_selection", "reliability", "max_views", "consistency_min_cosine", "selection_seed")
+POLICY_DEFAULTS = {"view_selection": "all", "reliability": "none", "max_views": None,
+                   "consistency_min_cosine": 0.5}
+
+
+def requested_target_identity(config: dict) -> dict:
+    """Settings that must match a target cache, including the baseline defaults."""
+    identity = {key: config[key] for key in (
+        "camera_convention", "depth_tolerance_m", "candidate_views", "patch_assignment",
+        "aggregation", "image_size")}
+    for key in POLICY_FIELDS:
+        if key == "selection_seed":
+            identity[key] = config.get("selection_seed", config.get("split_seed", 0))
+        else:
+            identity[key] = config.get(key, POLICY_DEFAULTS[key])
+    return identity
+
+
+def cached_target_identity(cached: dict, requested: dict) -> dict:
+    """Read a cache policy. Fields absent from a legacy baseline cache use the baseline defaults."""
+    built = {}
+    for key, value in requested.items():
+        if key == "image_size":
+            built[key] = cached["teacher"]["preprocess"]["image_size"]
+        elif key in cached:
+            built[key] = cached[key]
+        elif key == "selection_seed" and cached.get("view_selection", "all") == "all":
+            built[key] = value
+        elif key in POLICY_DEFAULTS:
+            built[key] = POLICY_DEFAULTS[key]
+        else:
+            built[key] = None
+    return built
+
+
 def build_targets(config: dict, keep_observations: bool = True, log=print) -> dict:
     """Per-room targets for every room with cached features; existing room targets are kept."""
     _, rooms = manifest_rooms(config)
@@ -97,17 +133,15 @@ def build_targets(config: dict, keep_observations: bool = True, log=print) -> di
     cache = CachedRooms(Path(config["cache_root"]))
     pre = Preprocess(image_size=config["image_size"])
     feature_root, target_root = Path(config["feature_root"]), Path(config["target_root"])
-    summary = {"rooms": {}, "missing_features": [], "config": {k: config[k] for k in (
-        "camera_convention", "depth_tolerance_m", "candidate_views", "patch_assignment", "aggregation", "image_size")}}
+    from distillation.p2 import is_baseline_policy
+    identity = requested_target_identity(config)
+    summary = {"rooms": {}, "missing_features": [], "config": identity}
     started = time.time()
     for room_id in rooms:
         if (target_root / "rooms" / room_id / "metadata.json").is_file():
             cached = json.loads((target_root / "rooms" / room_id / "metadata.json").read_text())
-            current = {"camera_convention": config["camera_convention"], "depth_tolerance_m": config["depth_tolerance_m"],
-                       "candidate_views": config["candidate_views"], "patch_assignment": config["patch_assignment"],
-                       "aggregation": config["aggregation"], "image_size": config["image_size"]}
-            built = {**{k: cached[k] for k in current if k != "image_size"},
-                     "image_size": cached["teacher"]["preprocess"]["image_size"]}
+            current = identity
+            built = cached_target_identity(cached, current)
             if built != current:
                 raise ValueError(f"{room_id}: cached targets were built with {built}, config asks {current}; "
                                  "use a fresh target_root")
@@ -131,13 +165,18 @@ def build_targets(config: dict, keep_observations: bool = True, log=print) -> di
                 yield pose["K"], pose["RT"], depth
 
         room = cache.get(room_id)
+        policy = {key: config[key] for key in (
+            "candidate_views", "patch_assignment", "view_selection", "reliability", "aggregation",
+            "max_views", "consistency_min_cosine", "selection_seed")}
         result = build_room_targets(np.asarray(room.xyz), cameras(), features, pre, config["camera_convention"],
-                                    config["depth_tolerance_m"], config["device"], keep_observations)
+                                    config["depth_tolerance_m"], config["device"], keep_observations, policy)
         room_meta = json.loads((Path(config["cache_root"]) / "rooms" / room_id / "metadata.json").read_text())
         meta = {"kind": config["kind"], "teacher": fmeta["teacher"], "view_ids": fmeta["view_ids"],
                 "image_hw": fmeta["image_hw"], "features_sha256": fmeta["features_sha256"],
                 "camera_convention": config["camera_convention"], "depth_tolerance_m": config["depth_tolerance_m"],
-                "candidate_views": "same_room", "patch_assignment": "direct", "aggregation": "mean",
+                "candidate_views": config["candidate_views"], "patch_assignment": config["patch_assignment"],
+                "aggregation": config["aggregation"],
+                **{key: identity[key] for key in POLICY_FIELDS},
                 "labels_used": False, "s3dis_xyz_sha256": room_meta["cache_sha256"]["xyz.npy"],
                 "point_index_definition": "row i = raw point i of the S3DIS room cache (annotation-file concatenation order)",
                 "observation_fields": "obs_point/obs_view/obs_uv(u=col,v=row px)/obs_patch(row,col) per valid point-view pair"}

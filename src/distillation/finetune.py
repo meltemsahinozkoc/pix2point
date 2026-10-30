@@ -70,14 +70,58 @@ def predict_room(model, room: s3dis.Room, config: dict, device: torch.device) ->
     return prediction
 
 
-def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, allow_test: bool) -> Path:
+
+def capture_training_rng(rng: np.random.Generator) -> dict:
+    """JSON-safe sampler state plus Torch CPU/CUDA generator states."""
+    bit = rng.bit_generator.state
+    inner = bit["state"]
+    return {"bit_generator": bit["bit_generator"], "state": int(inner["state"]), "inc": int(inner["inc"]),
+            "has_uint32": int(bit.get("has_uint32", 0)), "uinteger": int(bit.get("uinteger", 0)),
+            "torch": torch.get_rng_state(),
+            "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
+
+
+def restore_training_rng(rng: np.random.Generator, saved: dict | None) -> None:
+    if not saved:
+        return
+    rng.bit_generator.state = {
+        "bit_generator": saved["bit_generator"],
+        "state": {"state": int(saved["state"]), "inc": int(saved["inc"])},
+        "has_uint32": int(saved["has_uint32"]), "uinteger": int(saved["uinteger"])}
+    torch_state = saved["torch"]
+    torch.set_rng_state(torch_state.cpu() if torch.is_tensor(torch_state) else torch_state)
+    if saved.get("cuda") is not None and torch.cuda.is_available():
+        cpu_states = [item.cpu() if torch.is_tensor(item) else item for item in saved["cuda"]]
+        torch.cuda.set_rng_state_all(cpu_states)
+
+
+
+def _resume_or_reject(out: Path, resume: bool, evaluating: bool) -> Path | None:
+    """Return last.pt for an incomplete resume, or None when starting fresh."""
+    if resume and evaluating:
+        raise ValueError("--resume cannot be combined with evaluation")
+    if resume and not out.exists():
+        raise FileNotFoundError(f"--resume requires an existing incomplete run: {out}")
+    if not out.exists():
+        return None
+    if not resume:
+        raise FileExistsError(f"Run output exists; choose a fresh directory: {out}")
+    status_path, last = out / "run.json", out / "last.pt"
+    if not status_path.is_file() or not last.is_file():
+        raise FileExistsError(f"Run output exists and cannot be resumed: {out}")
+    if json.loads(status_path.read_text()).get("status") == "complete":
+        raise FileExistsError(f"Run already complete: {out}")
+    return last
+
+
+def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, allow_test: bool,
+         resume: bool = False) -> Path:
     if split == "test" and (not allow_test or checkpoint is None):
         raise ValueError("Final Area_5 access requires an eval-only checkpoint, --split test and --allow-test")
     if checkpoint is None and split != "val":
         raise ValueError("Fine-tuning selects checkpoints on val only")
     out = Path(config["output_dir"]).expanduser().resolve()
-    if out.exists():
-        raise FileExistsError(f"Run output exists; choose a fresh directory: {out}")
+    resume_from = _resume_or_reject(out, resume, checkpoint is not None)
     manifest = json.loads(manifest_path(config).read_text())
     for key in ("data_root", "split_seed", "val_fraction"):
         if manifest[key] != config[key]:
@@ -101,12 +145,24 @@ def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, a
             raise ValueError("Checkpoint manifest mismatch")  # as in baseline.runner: same room lists only
         model.load_state_dict(saved["model"])
         init = saved["init"]
-    elif config["init_encoder"]:
+    elif resume_from is None and config["init_encoder"]:
         init = load_encoder(model, Path(config["init_encoder"]), device, config)
-    out.mkdir(parents=True, exist_ok=False)
-    provenance = write_provenance(out, config_path, config, {"manifest_sha256": sha256(manifest_path(config)),
-                                                             "init": init})
-    write_json(out / "manifest.json", manifest)
+    resume_state = None
+    if resume_from is not None:
+        resume_state = torch.load(resume_from, map_location="cpu", weights_only=True)
+        for key in config:
+            if key not in {"output_dir", "device"} and resume_state["config"].get(key) != config[key]:
+                raise ValueError(f"Resume/config mismatch: {key}")
+        if resume_state.get("manifest_sha256") != sha256(manifest_path(config)):
+            raise ValueError("Resume manifest mismatch")
+        model.load_state_dict(resume_state["model"])
+        init = resume_state.get("init", init)
+        provenance = json.loads((out / "provenance.json").read_text())
+    else:
+        out.mkdir(parents=True, exist_ok=False)
+        provenance = write_provenance(out, config_path, config, {"manifest_sha256": sha256(manifest_path(config)),
+                                                                 "init": init})
+        write_json(out / "manifest.json", manifest)
     mode = "eval" if checkpoint else "finetune"
     write_json(out / "run.json", {"status": "running", "kind": config["kind"], "mode": mode, "split": split,
                                   "params": count_parameters(model), "init": init})
@@ -119,9 +175,21 @@ def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, a
         write_json(out / "evaluation.json", result)
     else:
         opt = torch.optim.Adam(model.parameters(), lr=config["lr"])
-        best = -1.
+        start_epoch, best = 1, -1.
+        if resume_state is not None:
+            opt.load_state_dict(resume_state["optimizer"])
+            for slot in opt.state.values():
+                for key, value in slot.items():
+                    if torch.is_tensor(value):
+                        slot[key] = value.to(device)
+            start_epoch = int(resume_state["epoch"]) + 1
+            validation_path = out / "validation.json"
+            if validation_path.is_file():
+                best = float(json.loads(validation_path.read_text())["mIoU"])
         rng = np.random.default_rng(config["seed"])
-        for epoch in range(1, config["epochs"] + 1):
+        if resume_state is not None:
+            restore_training_rng(rng, resume_state.get("training_rng"))
+        for epoch in range(start_epoch, config["epochs"] + 1):
             model.train()
             loss_sum, started = 0., time.time()
             for _ in range(config["steps_per_epoch"]):
@@ -147,7 +215,8 @@ def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, a
             validation = evaluate(model, cache, eval_rooms, econfig, device)
             score = validation["mIoU"]
             state = {"model": model.state_dict(), "optimizer": opt.state_dict(), "epoch": epoch, "config": config,
-                     "init": init, "manifest_sha256": provenance["manifest_sha256"], "kind": config["kind"]}
+                     "init": init, "manifest_sha256": provenance["manifest_sha256"], "kind": config["kind"],
+                     "training_rng": capture_training_rng(rng)}
             torch.save(state, out / "last.pt")
             improved = score > best
             if improved:
@@ -166,11 +235,11 @@ def _run(config_path: Path, config: dict, checkpoint: Path | None, split: str, a
 
 
 def run(config_path: Path, config: dict, checkpoint: Path | None = None, split: str = "val",
-        allow_test: bool = False) -> Path:
+        allow_test: bool = False, resume: bool = False) -> Path:
     previous = (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled(),
                 torch.backends.cudnn.benchmark, torch.backends.cudnn.deterministic, torch.get_num_threads())
     try:
-        return _run(config_path, config, checkpoint, split, allow_test)
+        return _run(config_path, config, checkpoint, split, allow_test, resume)
     finally:
         torch.use_deterministic_algorithms(previous[0], warn_only=previous[1])
         torch.backends.cudnn.benchmark = previous[2]

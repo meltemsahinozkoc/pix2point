@@ -242,7 +242,7 @@ each fine-tune 30 × ~5–6 min including full validation every epoch. Peak GPU 
   get no target.
 - Direct patch assignment at a 37×37 grid gives each patch about 29×29 original pixels, so thin
   structures share a patch with their background. Bilinear assignment, view selection and reliability
-  weighting are future work (P2), and are deliberately not implemented here.
+  weighting are optional P2 policies in src/distillation/p2.py. The default config remains direct assignment and a uniform mean. See docs/p2_methods.md.
 - `torch.use_deterministic_algorithms(True)` makes training replayable on the same hardware and software.
   Target building uses `index_add_`, which on CUDA can differ in the last float bits between runs.
 
@@ -250,7 +250,7 @@ each fine-tune 30 × ~5–6 min including full validation every epoch. Peak GPU 
 
 - Repeat both fine-tunes with more seeds (1, 2) to measure the variance of the gap.
 - Distil on more 2D-3D-S Areas (1, 2, 4, 6; Area 5 stays excluded) so the student sees more rooms.
-- Then consider the P2 items: view selection, bilinear or reliability-aware patch assignment.
+- P2 policies are config switches, not the default run. The method grid is written by scripts/write_p2_ablation_configs.py and is not launched by that script.
 - Code review (2026-10-22) follow-up: `src/distillation` copies parts of `baseline.runner` (seeding and
   torch-setting restore, cache hash check, block batching). Moving them into shared `baseline` helpers
   would keep the scratch and distilled paths from drifting apart. This was left for team agreement,
