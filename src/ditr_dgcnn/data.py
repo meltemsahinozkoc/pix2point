@@ -348,14 +348,15 @@ class S3DISRoomFragments(_RoomDataset):
             cell_order = order[start:stop].copy()
             np.random.default_rng(cell_seed).shuffle(cell_order)
             for offset in range(0, len(cell_order), self.max_points):
-                local = cell_order[offset:offset + self.max_points]
-                ids = selected[local]
-                features = np.hstack([room.xyz[ids] - origin, room.rgb[ids] / 255.]).astype(np.float32)
+                selected_positions = cell_order[offset:offset + self.max_points]
+                room_point_ids = selected[selected_positions]
+                features = np.hstack([room.xyz[room_point_ids] - origin,
+                                      room.rgb[room_point_ids] / 255.]).astype(np.float32)
                 fragments.append(dict(coord=torch.from_numpy(features[:, :3].copy()),
                                       feat=torch.from_numpy(features),
-                                      index=torch.from_numpy(local.copy()),
-                                      point_ids=torch.from_numpy(ids.copy()),
-                                      offset=torch.tensor([len(ids)], dtype=torch.int64)))
+                                      index=torch.from_numpy(selected_positions.copy()),
+                                      point_ids=torch.from_numpy(room_point_ids.copy()),
+                                      offset=torch.tensor([len(room_point_ids)], dtype=torch.int64)))
         indices = np.concatenate([fragment["index"].numpy() for fragment in fragments])
         visits = np.bincount(indices, minlength=len(selected))
         if len(indices) != len(selected) or len(visits) != len(selected) or not np.all(visits == 1):

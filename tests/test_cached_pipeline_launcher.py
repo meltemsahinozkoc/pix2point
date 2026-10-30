@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "scripts/run_cached_pipeline.sh"
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
-PREP_PIN = "c95092d66d54cf835fadbac62f23388a174a0542"
+PREP_PIN = "78befdb2a1cb3efa1a326fd2d4baa911ecff3db1"
 CLASSES = ["ceiling", "floor", "wall", "beam", "column", "window", "door", "table",
            "chair", "sofa", "bookcase", "board", "clutter"]
 

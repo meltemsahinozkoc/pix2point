@@ -30,7 +30,7 @@ Default storage:
 
 | Path | Contents |
 |---|---|
-| `WORK_ROOT/src/aligned-data` | Pinned preprocessing checkout `c95092d66d54cf835fadbac62f23388a174a0542` |
+| `WORK_ROOT/src/aligned-data` | Pinned preprocessing checkout `78befdb2a1cb3efa1a326fd2d4baa911ecff3db1` |
 | `WORK_ROOT/src/ditr` | Pinned DITR checkout `f66d1dadb82e97ded7750567a043e4783305b01c` |
 | `WORK_ROOT/envs/{tools,preprocess,train}` | Separate tooling, teacher/preprocessing and training environments |
 | `DB_ROOT/pix2point/room_arrays` | Stable source arrays |
@@ -103,7 +103,7 @@ export DB_ROOT=/path/to/your/DB
 export PREP_ROOT="$(dirname "$PIX2POINT_ROOT")/pix2point-aligned"
 git clone --branch aligned-data-generation --single-branch \
   https://github.com/meltemsahinozkoc/pix2point.git "$PREP_ROOT"
-git -C "$PREP_ROOT" checkout --detach c95092d66d54cf835fadbac62f23388a174a0542
+git -C "$PREP_ROOT" checkout --detach 78befdb2a1cb3efa1a326fd2d4baa911ecff3db1
 python3.11 -m venv "$PREP_ROOT/.venv"
 export PREP_PYTHON="$PREP_ROOT/.venv/bin/python"
 "$PREP_PYTHON" -m pip install 'numpy<2'

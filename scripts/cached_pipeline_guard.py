@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
-PREP_PIN = "c95092d66d54cf835fadbac62f23388a174a0542"
+PREP_PIN = "78befdb2a1cb3efa1a326fd2d4baa911ecff3db1"
 CLASSES = "ceiling floor wall beam column window door table chair sofa bookcase board clutter".split()
 SOURCE_ARRAYS = {"xyz.npy", "rgb.npy", "labels.npy", "instance.npy"}
 TEACHER_ARRAYS = {"teacher_features.npy", "point_ids.npy", "valid_mask.npy", "view_counts.npy"}
@@ -112,7 +112,6 @@ class Pipeline:
                         SCRATCH_RUN=str(self.outputs["scratch"]), CUDA_VISIBLE_DEVICES=str(self.settings["GPU_ID"]))
         self.cache_ready = False
         self.teacher_prepared = False
-        self.teacher_roots = []
         self.checked_runtimes = set()
         self.new_envs = []
 
@@ -186,7 +185,7 @@ class Pipeline:
     def check_cache(self, rooms, full=False):
         index_path = self.paths["ALIGNED_INDEX"]
         if not index_path.exists():
-            return False
+            return False, []
         index = read_json(index_path)
         if not isinstance(index.get("rooms"), list):
             raise ValueError("Teacher index must contain a rooms list")
@@ -197,6 +196,7 @@ class Pipeline:
             if row.get("status") not in {"VERIFIED", "NO_REGISTERED_VIEWS"}:
                 raise ValueError(f"Unverified teacher index room: {row['room_id']}")
             records[row["room_id"]] = row
+        teacher_roots = []
         for room in rooms:
             row = records.get(room, {})
             if row.get("status") != "VERIFIED":
@@ -206,7 +206,7 @@ class Pipeline:
                 raise ValueError(f"Invalid teacher cache root: {room}")
             root = Path(value)
             root = root if root.is_absolute() else index_path.parent / root
-            self.teacher_roots.append(root.resolve())
+            teacher_roots.append(root.resolve())
             metadata_path, verification_path = root / "metadata.json", root / "verification.json"
             for path, key in ((metadata_path, "metadata_sha256"), (verification_path, "verification_sha256")):
                 self.required_file(path, f"teacher metadata for {room}")
@@ -231,7 +231,7 @@ class Pipeline:
                 self.required_file(root / filename, f"teacher array for {room}")
                 if full and (root / filename).is_file() and sha256(root / filename) != hashes[filename].lower():
                     raise ValueError(f"Teacher array SHA256 mismatch: {root / filename}")
-        return True
+        return True, teacher_roots
 
     def receipt(self, stage):
         config = self.repo / "configs/cached_dgcnn"
@@ -271,6 +271,11 @@ class Pipeline:
 
     def preflight(self):
         p = self.paths
+        selected_stages = set(self.stages)
+        runs_setup = "setup" in selected_stages
+        runs_cache = "cache" in selected_stages
+        runs_training_or_evaluation = bool(selected_stages & {
+            "distill", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"})
         protected = [self.repo, self.db, self.work, p["PREP_ROOT"], p["DITR_ROOT"], p["S3DIS_CACHE_ROOT"], p["ALIGNED_INDEX"], p["S3DIS_SPLIT"]]
         if self.work in {self.db, self.repo} or p["PREP_ROOT"] == p["DITR_ROOT"]:
             raise ValueError("WORK_ROOT and checkout roots must be distinct")
@@ -282,44 +287,45 @@ class Pipeline:
             raise ValueError("RUN_ROOT must not overlap source, cache, or checkout paths")
         self.split = self.check_split()
         self.check_outputs()  # Check the complete composite before any command mutates.
-        needs_teacher = bool(set(self.stages) & {"setup", "cache", "distill"})
+        needs_teacher = bool(selected_stages & {"setup", "cache", "distill"})
+        teacher_roots = []
         if needs_teacher:
-            self.cache_ready = self.check_cache(self.split["train_pool"], full="cache" in self.stages)
-            if self.cache_ready and "cache" not in self.stages:
+            self.cache_ready, teacher_roots = self.check_cache(self.split["train_pool"], full=runs_cache)
+            if self.cache_ready and not runs_cache:
                 print("Dry-run cache preflight: existing metadata checked; missing inputs deferred."
                       if self.args.dry_run else "Cache preflight: metadata/index identity passed; training readers verify array hashes.", flush=True)
-        generation = "cache" in self.stages and not self.cache_ready
-        need_prep = ("setup" in self.stages or "cache" in self.stages) and not self.cache_ready
+        generation = runs_cache and not self.cache_ready
+        need_prep = (runs_setup or runs_cache) and not self.cache_ready
         if need_prep and (p["S3DIS_CACHE_ROOT"] != (self.db / "pix2point/room_arrays") or p["ALIGNED_INDEX"] != (self.db / "pix2point/teacher/Area_3/index.json")):
             raise ValueError("Missing custom cache paths are reuse-only; generation requires the default DB_ROOT outputs")
-        if "distill" in self.stages and not self.cache_ready and not generation and not self.args.dry_run:
+        if "distill" in selected_stages and not self.cache_ready and not generation and not self.args.dry_run:
             raise ValueError("Missing teacher index; run the cache stage first")
         source_rooms = set()
-        if set(self.stages) & {"distill", "finetune", "scratch", "cache", "setup"}:
+        if selected_stages & {"distill", "finetune", "scratch", "cache", "setup"}:
             source_rooms.update(self.split["train_pool"])
-        if set(self.stages) & {"cache", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"}:
+        if selected_stages & {"cache", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"}:
             source_rooms.update(self.split["val"])
         for room in sorted(source_rooms):
-            self.source_metadata(room, allow_missing=generation or ("setup" in self.stages and not self.cache_ready),
-                                 full="cache" in self.stages and self.cache_ready and room not in self.split["train_pool"])
+            self.source_metadata(room, allow_missing=generation or (runs_setup and not self.cache_ready),
+                                 full=runs_cache and self.cache_ready and room not in self.split["train_pool"])
         if generation and not self.args.dry_run:
             self.check_raw_inputs()
         for key, producer, stages in [("DISTILLED_ENCODER", "distill", {"finetune"}),
                                       ("FINETUNE_CHECKPOINT", "finetune", {"evaluate-finetune"}),
                                       ("SCRATCH_CHECKPOINT", "scratch", {"evaluate-scratch"})]:
-            if set(self.stages) & stages and not (key == "DISTILLED_ENCODER" and self.args.resume):
+            if selected_stages & stages and not (key == "DISTILLED_ENCODER" and self.args.resume):
                 produced = self.outputs[producer] / ("model/encoder_last.pth" if producer == "distill" else "model/model_best.pth")
-                if producer not in self.stages or p[key] != produced:
+                if producer not in selected_stages or p[key] != produced:
                     self.required_file(p[key], key)
         needed = []
-        if set(self.stages) - {"cache"}:
+        if selected_stages - {"cache"}:
             needed.append(("TRAIN_PYTHON", "DITR_ROOT", DITR_PIN))
         if need_prep:
             needed.append(("PREP_PYTHON", "PREP_ROOT", PREP_PIN))
         for python_name, root_name, pin in needed:
             self.check_checkout(p[root_name], pin)
             if not executable(self.python[python_name]):
-                if "setup" in self.stages and python_name not in os.environ:
+                if runs_setup and python_name not in os.environ:
                     target = Path(self.python[python_name]).parent.parent
                     if target.exists() and any(target.iterdir()):
                         raise ValueError(f"Refusing to modify incomplete existing environment: {target}")
@@ -328,34 +334,34 @@ class Pipeline:
                     raise ValueError(f"Missing {python_name}: {self.python[python_name]}; run setup or select an existing interpreter")
         self.need_prep = need_prep
         tools = self.work / "envs/tools"
-        protected = [self.repo, p["PREP_ROOT"], p["DITR_ROOT"], p["S3DIS_CACHE_ROOT"], p["ALIGNED_INDEX"], p["S3DIS_SPLIT"], p["RUN_ROOT"], *self.teacher_roots]
+        protected = [self.repo, p["PREP_ROOT"], p["DITR_ROOT"], p["S3DIS_CACHE_ROOT"], p["ALIGNED_INDEX"], p["S3DIS_SPLIT"], p["RUN_ROOT"], *teacher_roots]
         targets = [Path(self.python[name]).parent.parent for name in self.new_envs]
         if self.new_envs and not executable("uv"):
             targets.append(tools)
         if any(inside(target, root) or inside(root, target) for target in targets for root in protected):
             raise ValueError("Planned environment directories must not overlap checkouts, data, or run outputs")
-        if any(inside(self.work, root) or inside(root, self.work) for root in self.teacher_roots):
+        if any(inside(self.work, root) or inside(root, self.work) for root in teacher_roots):
             raise ValueError("WORK_ROOT must not overlap a teacher cache directory")
-        if any(inside(p["RUN_ROOT"], root) or inside(root, p["RUN_ROOT"]) for root in self.teacher_roots):
+        if any(inside(p["RUN_ROOT"], root) or inside(root, p["RUN_ROOT"]) for root in teacher_roots):
             raise ValueError("RUN_ROOT must not overlap a teacher cache directory")
         clone_roots = [p[root_name] for _, root_name, _ in needed
-                       if "setup" in self.stages and not (p[root_name] / ".git").exists()]
-        cache_roots = [p["S3DIS_CACHE_ROOT"], *self.teacher_roots]
+                       if runs_setup and not (p[root_name] / ".git").exists()]
+        cache_roots = [p["S3DIS_CACHE_ROOT"], *teacher_roots]
         if need_prep and not self.cache_ready:
             cache_roots.append(p["ALIGNED_INDEX"].parent)
         if any(inside(target, root) or inside(root, target) for target in clone_roots for root in cache_roots):
             raise ValueError("Planned checkout destinations must not overlap source or teacher caches")
         if self.new_envs and not executable("uv") and not executable(tools / "bin/uv") and tools.exists() and any(tools.iterdir()):
             raise ValueError(f"Refusing to modify existing tools environment without uv: {tools}")
-        if "setup" in self.stages and not executable("git") and not self.args.dry_run:
+        if runs_setup and not executable("git") and not self.args.dry_run:
             raise ValueError("Setup requires git before cloning any checkout")
-        if not self.args.dry_run and (generation or set(self.stages) & {"distill", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"}):
+        if not self.args.dry_run and (generation or runs_training_or_evaluation):
             self.check_gpu()
-            if set(self.stages) & {"distill", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"} and executable(self.python["TRAIN_PYTHON"]) and (p["DITR_ROOT"] / ".git").exists():
+            if runs_training_or_evaluation and executable(self.python["TRAIN_PYTHON"]) and (p["DITR_ROOT"] / ".git").exists():
                 self.check_runtime("train")
             if generation and executable(self.python["PREP_PYTHON"]) and (p["PREP_ROOT"] / ".git").exists():
                 self.check_runtime("preprocess")
-        cloning = "setup" in self.stages and any(not (p[root_name] / ".git").exists() for _, root_name, _ in needed)
+        cloning = runs_setup and any(not (p[root_name] / ".git").exists() for _, root_name, _ in needed)
         if (self.new_envs or cloning) and not self.args.dry_run:
             self.check_build_tools()
 
@@ -517,7 +523,8 @@ class Pipeline:
                     self.setup_teacher()
                 self.command([self.python["PREP_PYTHON"], "-m", "aligned_data", "area3", "--db-root", self.db, "--device", "cuda:0"], self.preprocessing_env())
                 if not self.args.dry_run:
-                    if not self.check_cache(self.split["train_pool"], full=True):
+                    cache_ready, _ = self.check_cache(self.split["train_pool"], full=True)
+                    if not cache_ready:
                         raise ValueError("Cache generation did not produce a verified index")
                     for room in self.split["val"]:
                         self.source_metadata(room, full=True)
