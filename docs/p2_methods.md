@@ -1,6 +1,6 @@
 # P2 target policies
 
-The method comparison, the Area 3 numbers, and the validation curves are in [patch_alignment.md](patch_alignment.md).
+The method comparison, the Area 3 numbers, and the validation curves are in [README](../README.md).
 
 The baseline remains the default: same-room views, direct patch assignment, uniform mean, no reliability weight. Existing teacher JSON files keep that behavior. P2 is selected with optional config fields.
 

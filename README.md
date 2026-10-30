@@ -1,103 +1,81 @@
-# Graph rewiring and RGB robustness
+# Patch alignment
 
-This branch studies how DGCNN responds to RGB corruption in S3DIS semantic
-segmentation. The first experiment is complete: three graph policies, three
-matched training seeds, and 53 full-validation evaluations.
+Patch alignment changes only how a DINOv2 feature becomes the teacher's target for a 3D point. The student, the loss, the labels, and the fine-tuning schedule stay fixed. At inference the student sees XYZRGB only. The teacher is not used.
 
-**Does preserving clean neighborhoods help when RGB becomes unreliable?**
+The comparison below is six Area 3 runs, all seed 0. Scratch is the baseline: the same fine-tune with no teacher and a randomly initialised encoder. The other five runs distill on Area 3, then fine-tune from that encoder.
 
-The initial idea was to restrict later feature-space kNN to local XYZ
-candidates. The pilot did not support this as a robustness improvement:
-clean performance improved, but the corruption drop grew. Replaying clean
-neighbor indices on corrupted RGB also lowered performance in every dynamic
-seed and severity.
+## What stays the same
+
+Teacher features are DINOv2-S at 518 px: a 37 by 37 grid of 384-dimensional patch features. A view is eligible when it belongs to the same room, the point projects in front of the camera and inside the image, and the camera-frame depth is within 0.1 m of the depth map. Two Area 3 rooms, hallway_5 and storage_2, have no assigned images, so they contribute no targets.
+
+The student is the DGCNN used in the distillation pilot. Fine-tuning uses 25% of the labels, seed 0, 30 epochs, and a full held-out validation every epoch: 42 rooms and 39,241,568 points. Best mIoU is the highest validation mIoU. Point accuracy in that column is the accuracy at the same epoch. Last-10 mIoU is the mean of epochs 21-30.
+
+A patch coordinate is the continuous grid position of the projected pixel. Direct assignment uses the patch that contains that coordinate. The centre of patch i is continuous coordinate i + 0.5.
+
+Patch weight and depth weight are
+
+    r_patch = clip(1 - distance(coord, patch centre) / sqrt(0.5), 0, 1)
+    r_view = clip(1 - |z_cam - depth| / 0.1, 0, 1)
+
+A factor of 0 drops that contribution. r_patch is 0 at a cell corner. r_view is 0 at the 0.1 m acceptance boundary.
+
+## Methods
+
+| Method | How a patch is chosen | How views are chosen | How views are combined |
+|---|---|---|---|
+| Scratch | None | None | None. The encoder starts from random weights. |
+| joint | The single patch the point falls in | Every geometrically valid view | Patch-centre weight times depth weight |
+| random | The single patch the point falls in | 4 valid views sampled per point | Uniform mean |
+| consistency | The single patch the point falls in | Views whose cosine with the mean feature is at least 0.5 | Uniform mean |
+| bilinear | A bilinear mix of up to 4 neighbouring patches | Every geometrically valid view | Uniform mean of the per-view interpolated features |
+| patch reliability | The single patch the point falls in | Every geometrically valid view | Higher weight closer to the patch centre |
+
+Scratch does not build a teacher target. Its config is `configs_exp/distill-pilot/finetune-scratch-25.json`.
+
+joint keeps every valid view of the directly assigned patch. Each view is weighted by r_patch times r_view, then the weighted features are averaged and normalised. A view near the patch centre and close in depth counts more than a view at the patch boundary or at the edge of the depth tolerance. Config: `configs_exp/p2/teacher-area3-joint-reliability.json`.
+
+random uses the same direct patch, but keeps only 4 of the valid views. The sample is seeded by `split_seed` (0). Points are visited in ascending id, and the chosen view indices are sorted. The 4 features are averaged with equal weight. Config: `configs_exp/p2/teacher-area3-random-4.json`.
+
+consistency also uses the direct patch. It keeps every valid view whose feature has cosine at least 0.5 with the normalised mean of the valid direct features for that point. There is no cap on the number of views. If none pass, the highest-scoring view is kept. The kept features are averaged with equal weight. Config: `configs_exp/p2/teacher-area3-consistency.json`.
+
+bilinear does not commit to one patch. The point is placed between patch centres and the four neighbouring patch features are mixed with the usual bilinear weights. Each view is collapsed to one feature this way, then every valid view is averaged with equal weight. A pixel that lands on a patch centre matches direct assignment. Config: `configs_exp/p2/teacher-area3-bilinear-all.json`.
+
+patch reliability uses the direct patch and every valid view, but the weight is only r_patch. Depth agreement makes a view valid or invalid, and it does not change the weight after that. Config: `configs_exp/p2/teacher-area3-patch-reliability.json`.
+
+`configs_exp/p2/` also contains three policies that are not in the table: `teacher-area3-direct-all.json` (the original uniform-mean target), `teacher-area3-bilinear-joint.json`, and `teacher-area3-consistency-joint.json`. Those three were not part of this six-run comparison. The midterm DINOv2-S distilled result, 44.19 mIoU, is the earlier direct-assignment uniform-mean pilot, not one of the five policies above.
+
+The policy implementation is `src/distillation/p2.py`. The default teacher config is still direct assignment and a uniform mean. `scripts/write_p2_ablation_configs.py` only writes configs. It does not start training.
 
 ## Results
 
-25% labeled training rooms; mean ± sample SD across seeds 0, 1, and 2.
-RGB Gaussian noise uses σ=0.10 as the primary severity. mIoU is in percent.
+Scratch matches the midterm report: best mIoU 39.64, point accuracy 74.18, best epoch 23, last-10 mIoU 36.14.
 
-| Policy | Clean mIoU | Corrupted mIoU | Drop (pp) |
-|---|---:|---:|---:|
-| `dynamic` | 40.45 ± 0.26 | 27.61 ± 0.89 | 12.84 ± 0.71 |
-| `geometry_limited` | 41.58 ± 0.44 | 27.87 ± 1.01 | 13.72 ± 1.14 |
-| `static_xyz` | 41.23 ± 0.27 | 23.44 ± 4.35 | 17.78 ± 4.62 |
+| Method | Best mIoU | Point acc. | Best epoch | Last-10 mIoU | Epoch-30 mIoU | Epoch-30 acc. |
+|---|---:|---:|---:|---:|---:|---:|
+| Scratch | 39.64 | 74.18 | 23 | 36.14 | 35.66 | 71.24 |
+| joint | 42.14 | 71.89 | 25 | 39.40 | 39.57 | 74.88 |
+| random | 44.60 | 74.01 | 29 | 40.17 | 38.80 | 71.62 |
+| consistency | 43.57 | 75.54 | 20 | 40.02 | 40.31 | 75.00 |
+| bilinear | 43.77 | 74.66 | 25 | 40.10 | 39.46 | 73.82 |
+| patch reliability | 44.39 | 76.17 | 17 | 40.33 | 37.50 | 70.55 |
 
-Dynamic clean-graph replay changes mIoU by **−8.23 ± 3.27 pp** relative to
-ordinary corrupted inference at σ=0.10. It is an oracle diagnostic requiring
-a clean counterpart, not a deployment method or performance upper bound.
+At a fixed budget of 30 epochs, consistency is highest, 40.31 against the scratch epoch-30 mIoU of 35.66. The best checkpoint is a different ranking: random 44.60, then patch reliability 44.39. Last-10 mIoU is highest for patch reliability at 40.33. Consistency's best epoch is 20, so that checkpoint is outside the last-10 window. Patch reliability peaks at epoch 17 and is second lowest by epoch 30, above scratch only.
 
-![Robustness curves](docs/results/2026-10-21/media/figures/matched_seed_robustness.png)
+![Validation mIoU for the six runs](docs/results/2026-10-28-patch-alignment/val_miou.png)
 
-The next question is how feature values and graph construction respond
-together to appearance changes, and whether DINOv2 distillation changes that
-response. Feature–graph compatibility is a hypothesis to test. These scratch
-results do not establish a distillation result or publication novelty.
+The left panel is epoch 30. The right panel is validation mIoU at every epoch. In the figure, scratch is labelled baseline.
 
-## Read in this order
+Per-class IoU (%) at each run's best epoch:
 
-1. [Results report](docs/results/2026-10-21/REPORT.md): findings, plots, interpretation, and limits.
-2. [Meeting notes](docs/nick_meeting_proposal.md): motivation and a short meeting introduction.
-3. [Experiment protocol](docs/graph_robustness_protocol.md): fixed settings and controls.
-4. [Runbook](docs/friday_baseline_runbook.md): environment and reproduction commands.
-5. [Verification](docs/setup_verification.md): implementation and completed-result checks.
-6. [Distillation runbook](docs/distillation_runbook.md): DINOv2-S → DGCNN distillation baseline (code, commands, status).
-7. [Patch alignment](docs/patch_alignment.md): the Area 3 target-policy comparison against the scratch baseline, with the validation curves.
+| Method | ceil. | floor | wall | beam | col. | wind. | door | table | chair | sofa | bookc. | board | clutter |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Scratch | 89.47 | 89.04 | 63.34 | 17.67 | 0.90 | 30.26 | 56.13 | 43.25 | 37.86 | 0.14 | 23.71 | 22.53 | 41.01 |
+| joint | 87.57 | 93.13 | 62.27 | 44.63 | 10.52 | 22.09 | 54.69 | 45.86 | 34.89 | 5.57 | 22.80 | 31.83 | 32.03 |
+| random | 93.15 | 94.81 | 60.52 | 42.53 | 5.95 | 29.18 | 53.95 | 47.99 | 44.00 | 14.96 | 26.11 | 28.19 | 38.39 |
+| consistency | 92.73 | 93.04 | 62.85 | 37.35 | 7.38 | 35.06 | 57.58 | 46.46 | 41.48 | 1.05 | 28.94 | 18.61 | 43.94 |
+| bilinear | 89.50 | 94.05 | 63.44 | 45.74 | 9.23 | 20.71 | 58.03 | 46.83 | 41.78 | 3.69 | 24.87 | 29.85 | 41.24 |
+| patch reliability | 92.53 | 93.09 | 63.55 | 40.07 | 10.75 | 33.24 | 58.88 | 49.49 | 38.44 | 0.01 | 22.74 | 30.65 | 43.57 |
 
-## Graph policies
+Beam is higher than scratch (17.67) for every distilled policy. Bilinear reaches 45.74. Board is lower than scratch only for consistency (18.61 against 22.53). Sofa reaches 14.96 for random and stays near zero for patch reliability (0.01).
 
-| Policy | How later layers choose neighbors |
-|---|---|
-| `dynamic` | Feature-space kNN within the input block. |
-| `geometry_limited` | Feature-space kNN among the 64 nearest XYZ candidates. |
-| `static_xyz` | Reuse the first XYZ graph in every layer. |
-
-All first-layer graphs use XYZ kNN. Every policy uses k=20 and the same
-983,181 learned parameters. RGB corruption changes input RGB values while
-preserving XYZ and point identity. Correspondence noise instead changes
-point-to-pixel/view assignments; it needs a separate experiment.
-
-## Completed setup
-
-- Reused the S3DIS loader and DGCNN from `mso-explore@dd3bccd`.
-- Added room splits, NAS preprocessing, graph policies, scratch training,
-  RGB corruption evaluation, clean-graph replay, and graph diagnostics.
-- Cached all 162 training-pool and 42 validation rooms on NAS.
-- Passed 73 tests and completed ten 3,000-update training runs: nine matched
-  25% room-budget models and one 100% dynamic control at seed 0.
-- Verified all 53 full-validation endpoints: 42 rooms, 39,241,568 raw points,
-  13 classes, and exact checkpoint pairing. Area 5 remains untouched.
-- Stored datasets and preprocessing caches under `/home/nas3/user/wooseok/DB`.
-  Active experiment configs are in `configs_exp/nick-baseline/`.
-
-## Course project
-
-Pixels to Points is a CMU 11-785 team project on transferring representations
-from a frozen DINOv2-S teacher to a lightweight DGCNN student. The overall
-pipeline is scratch training, feature-distillation pretraining, and supervised
-segmentation fine-tuning. Inference uses XYZRGB without the teacher.
-
-Training uses S3DIS Areas 1–4 and 6, with complete rooms reserved for
-validation. Area 5 is the final test set. The 25% room budget contains
-41 rooms and 31.2% of training raw points. Distillation needs registered
-Stanford 2D-3D-S images and remains a separate deliverable. The graph policies
-retain the per-point embedding interface for that work.
-
-## Team
-
-| Member | Initial responsibility |
-|---|---|
-| Meltem Sahin Ozkoc (`msahinoz`) | DGCNN, intermediate features, and 3D visualization. |
-| Wooseok (Nick) Kim (`wooseokk`) | Data preparation, dataset management, and 2D–3D correspondence. |
-| Minki Kim (`minkik`) | DINOv2 teacher and feature distillation. |
-| Sriram Srini (`srirams2`) | Shared trainer, scratch baselines, and evaluation. |
-
-See the [work plan](docs/workplan.md) for course milestones. The completed
-pilot provides code and evidence for discussing integration with the team project.
-
-## References
-
-- [Dynamic Graph CNN for Learning on Point Clouds](https://arxiv.org/abs/1801.07829)
-- [DINOv2](https://arxiv.org/abs/2304.07193)
-- [DINO in the Room](https://arxiv.org/abs/2503.18944)
-- [Joint 2D-3D-Semantic Data for Indoor Scene Understanding](https://arxiv.org/abs/1702.01105)
+These are single-seed Area 3 runs. They are not a variance estimate, and they do not replace the multi-area check.
