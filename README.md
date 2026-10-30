@@ -31,6 +31,7 @@ bash scripts/run_cached_pipeline.sh all --config pipeline.env
 | `RUN_NAME` | A new run name; outputs default to `DB_ROOT/pix2point-runs/RUN_NAME`. |
 | `CUDA_HOME` | CUDA 12.4 toolkit directory when preparing a fresh training environment. |
 | `SEED`, epochs, batch, points, workers | Optional controls; defaults are in the example. Supervised settings are shared. |
+| `S3DIS_SPLIT`, `EVAL_SPLIT` | Optional explicit room manifest; evaluation uses `val` by default or `test` for final testing. |
 | `TRAIN_PYTHON`, source/cache paths | Uncomment overrides to reuse prepared environments and verified assets; see the [runbook](docs/cached_dgcnn_baseline.md#pipeline-launcher). |
 
 `all` prepares the pinned checkouts and separate virtual environments, sets up DINOv2-S, generates or reuses the cache, then trains and evaluates. Existing verified caches and prepared interpreters are reused. When a new environment is needed, missing `uv` is installed into an isolated tools environment. The launcher stops on the first failure and preserves existing output directories. `pipeline.env` is ignored by Git and is sourced as trusted Bash assignments.
@@ -49,7 +50,7 @@ Replace `all` with a stage name to run it separately. Add `--dry-run` to print c
 
 **Geometry → DINOv2-S cache → masked cosine distillation → strict encoder transfer → supervised fine-tuning / scratch → full-room evaluation.** Points keep their original row IDs through projection and sampling. DINOv2 runs during cache generation; student training and inference use XYZRGB only.
 
-The supplied split has **18 Area 3 training rooms and 5 validation rooms**. Generation produces 23 source rooms and 21 teacher caches. The two rooms without matching camera-room images, `hallway_5` and `storage_2`, are held out; neighboring-room images are not used. Evaluation reports mIoU, per-class IoU and accuracy over every room point.
+The supplied split has **18 Area 3 training rooms and 5 validation rooms**. Generation produces 23 source rooms and 21 teacher caches. The two rooms without matching camera-room images, `hallway_5` and `storage_2`, are held out; neighboring-room images are not used. Evaluation reports mIoU, per-class IoU and accuracy over every room point. A [custom split](docs/cached_dgcnn_baseline.md#custom-room-splits) can use Areas 1–6 for supervised training and a smaller cached `distill_train` subset. Explicit test rooms stay separate from checkpoint-selection validation and write separate evaluation outputs.
 
 | Location | Purpose |
 |---|---|

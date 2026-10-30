@@ -14,9 +14,12 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from ditr_dgcnn.splits import CLASS_NAMES, load_split
+
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
-PREP_PIN = "78befdb2a1cb3efa1a326fd2d4baa911ecff3db1"
-CLASSES = "ceiling floor wall beam column window door table chair sofa bookcase board clutter".split()
+PREP_PIN = "2bcba889f35553b06411276459e96e8fe4971857"
+CLASSES = list(CLASS_NAMES)
 SOURCE_ARRAYS = {"xyz.npy", "rgb.npy", "labels.npy", "instance.npy"}
 TEACHER_ARRAYS = {"teacher_features.npy", "point_ids.npy", "valid_mask.npy", "view_counts.npy"}
 DEFAULTS = dict(SEED=0, DISTILL_EPOCHS=47, SUPERVISED_EPOCHS=70, BATCH_SIZE=8,
@@ -63,6 +66,9 @@ class Pipeline:
         self.args = args
         self.repo = Path(args.repo_root).resolve()
         self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0")
+        self.eval_split = self.env.pop("EVAL_SPLIT", "val")
+        if self.eval_split not in {"val", "test"}:
+            raise ValueError("EVAL_SPLIT must be val or test")
         self.settings = {}
         for name, default in DEFAULTS.items():
             value = self.env.get(name, str(default))
@@ -86,6 +92,9 @@ class Pipeline:
         self.paths = {name: absolute(self.env.get(name, default), name) for name, default in defaults.items()}
         self.outputs = {name: self.paths["RUN_ROOT"] / name for name in
                         ("distill", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch")}
+        if self.eval_split == "test":
+            for stage in ("evaluate-finetune", "evaluate-scratch"):
+                self.outputs[stage] = self.paths["RUN_ROOT"] / f"{stage}-test"
         for name, default in dict(DISTILLED_ENCODER=self.outputs["distill"] / "model/encoder_last.pth",
                                   FINETUNE_CHECKPOINT=self.outputs["finetune"] / "model/model_best.pth",
                                   SCRATCH_CHECKPOINT=self.outputs["scratch"] / "model/model_best.pth").items():
@@ -142,23 +151,8 @@ class Pipeline:
         path = self.paths["S3DIS_SPLIT"]
         self.required_file(path, "room split")
         if not path.is_file():
-            return {"train_pool": [], "val": []}
-        split = read_json(path)
-        if split.get("class_names") != CLASSES:
-            raise ValueError("Split class_names must match the 13 S3DIS classes in order")
-        groups = []
-        for key in ("train_pool", "val"):
-            rooms = split.get(key)
-            if not isinstance(rooms, list) or not rooms or any(
-                    not isinstance(room, str) or not re.fullmatch(r"Area_3/[A-Za-z0-9][A-Za-z0-9_-]*", room) for room in rooms):
-                raise ValueError(f"Split {key} must list explicit Area_3 rooms")
-            if len(rooms) != len(set(rooms)):
-                raise ValueError(f"Duplicate rooms in split {key}")
-            groups.append(set(rooms))
-        test = split.get("test", [])
-        if not isinstance(test, list) or any(not isinstance(room, str) for room in test) or groups[0] & groups[1] or (groups[0] | groups[1]) & set(test):
-            raise ValueError("Training, validation and test splits overlap or are invalid")
-        return split
+            return {key: [] for key in ("train_pool", "val", "test", "distill_train")}
+        return load_split(path, require_class_names=True)
 
     def source_metadata(self, room, allow_missing=False, full=False):
         root = self.paths["S3DIS_CACHE_ROOT"]
@@ -274,8 +268,9 @@ class Pipeline:
         selected_stages = set(self.stages)
         runs_setup = "setup" in selected_stages
         runs_cache = "cache" in selected_stages
-        runs_training_or_evaluation = bool(selected_stages & {
-            "distill", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"})
+        runs_supervised = bool(selected_stages & {"finetune", "scratch"})
+        runs_evaluation = bool(selected_stages & {"evaluate-finetune", "evaluate-scratch"})
+        runs_training_or_evaluation = "distill" in selected_stages or runs_supervised or runs_evaluation
         protected = [self.repo, self.db, self.work, p["PREP_ROOT"], p["DITR_ROOT"], p["S3DIS_CACHE_ROOT"], p["ALIGNED_INDEX"], p["S3DIS_SPLIT"]]
         if self.work in {self.db, self.repo} or p["PREP_ROOT"] == p["DITR_ROOT"]:
             raise ValueError("WORK_ROOT and checkout roots must be distinct")
@@ -287,10 +282,12 @@ class Pipeline:
             raise ValueError("RUN_ROOT must not overlap source, cache, or checkout paths")
         self.split = self.check_split()
         self.check_outputs()  # Check the complete composite before any command mutates.
+        if runs_evaluation and p["S3DIS_SPLIT"].is_file() and not self.split[self.eval_split]:
+            raise ValueError(f"EVAL_SPLIT={self.eval_split} requires a nonempty {self.eval_split} room list")
         needs_teacher = bool(selected_stages & {"setup", "cache", "distill"})
         teacher_roots = []
         if needs_teacher:
-            self.cache_ready, teacher_roots = self.check_cache(self.split["train_pool"], full=runs_cache)
+            self.cache_ready, teacher_roots = self.check_cache(self.split["distill_train"], full=runs_cache)
             if self.cache_ready and not runs_cache:
                 print("Dry-run cache preflight: existing metadata checked; missing inputs deferred."
                       if self.args.dry_run else "Cache preflight: metadata/index identity passed; training readers verify array hashes.", flush=True)
@@ -298,16 +295,27 @@ class Pipeline:
         need_prep = (runs_setup or runs_cache) and not self.cache_ready
         if need_prep and (p["S3DIS_CACHE_ROOT"] != (self.db / "pix2point/room_arrays") or p["ALIGNED_INDEX"] != (self.db / "pix2point/teacher/Area_3/index.json")):
             raise ValueError("Missing custom cache paths are reuse-only; generation requires the default DB_ROOT outputs")
+        if need_prep and any(not room.startswith("Area_3/") for room in self.split["distill_train"]):
+            raise ValueError("The pinned Area_3 generator cannot prepare teacher targets for other areas; provide a verified teacher cache")
         if "distill" in selected_stages and not self.cache_ready and not generation and not self.args.dry_run:
             raise ValueError("Missing teacher index; run the cache stage first")
         source_rooms = set()
-        if selected_stages & {"distill", "finetune", "scratch", "cache", "setup"}:
+        if runs_supervised or runs_cache or runs_setup:
             source_rooms.update(self.split["train_pool"])
-        if selected_stages & {"cache", "finetune", "scratch", "evaluate-finetune", "evaluate-scratch"}:
+        if "distill" in selected_stages:
+            source_rooms.update(self.split["distill_train"])
+        if runs_cache or runs_supervised:
             source_rooms.update(self.split["val"])
+        if runs_evaluation:
+            source_rooms.update(self.split[self.eval_split])
+        prepares_sources = generation or (runs_setup and not self.cache_ready)
         for room in sorted(source_rooms):
-            self.source_metadata(room, allow_missing=generation or (runs_setup and not self.cache_ready),
-                                 full=runs_cache and self.cache_ready and room not in self.split["train_pool"])
+            metadata, source = self.source_metadata(
+                room, allow_missing=prepares_sources,
+                full=runs_cache and self.cache_ready and room not in self.split["distill_train"])
+            if prepares_sources and not room.startswith("Area_3/") and (
+                    metadata is None or any(not (source / name).is_file() for name in SOURCE_ARRAYS)):
+                raise ValueError(f"The pinned Area_3 generator cannot prepare missing source arrays for {room}; prepare that room separately")
         if generation and not self.args.dry_run:
             self.check_raw_inputs()
         for key, producer, stages in [("DISTILLED_ENCODER", "distill", {"finetune"}),
@@ -523,10 +531,11 @@ class Pipeline:
                     self.setup_teacher()
                 self.command([self.python["PREP_PYTHON"], "-m", "aligned_data", "area3", "--db-root", self.db, "--device", "cuda:0"], self.preprocessing_env())
                 if not self.args.dry_run:
-                    cache_ready, _ = self.check_cache(self.split["train_pool"], full=True)
+                    cache_ready, _ = self.check_cache(self.split["distill_train"], full=True)
                     if not cache_ready:
                         raise ValueError("Cache generation did not produce a verified index")
-                    for room in self.split["val"]:
+                    other_rooms = set(self.split["train_pool"]) | set(self.split["val"])
+                    for room in sorted(other_rooms - set(self.split["distill_train"])):
                         self.source_metadata(room, full=True)
             elif stage in {"distill", "finetune", "scratch"}:
                 self.check_runtime("train")
@@ -534,7 +543,8 @@ class Pipeline:
             else:
                 self.check_runtime("train")
                 key = "FINETUNE_CHECKPOINT" if stage == "evaluate-finetune" else "SCRATCH_CHECKPOINT"
-                env = dict(self.training_env(), SEGMENTATION_CHECKPOINT=str(self.paths[key]), EVAL_RUN=str(self.outputs[stage]))
+                env = dict(self.training_env(), SEGMENTATION_CHECKPOINT=str(self.paths[key]),
+                           EVAL_RUN=str(self.outputs[stage]), EVAL_SPLIT=self.eval_split)
                 self.command([self.python["TRAIN_PYTHON"], "-m", "ditr_dgcnn", "test", "--config-file",
                               self.repo / "configs/cached_dgcnn/evaluate.py", "--options", f"seed={self.settings['SEED']}",
                               f"num_worker={self.settings['NUM_WORKERS']}", f"data.test.seed={self.settings['SEED']}",

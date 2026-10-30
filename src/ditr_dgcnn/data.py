@@ -13,6 +13,7 @@ import torch
 from torch.utils.data import Dataset, get_worker_info
 
 from .cache import AlignedTeacherCache, sha256
+from .splits import load_split
 from pointcept.datasets.builder import DATASETS
 
 from ._vendor.data.s3dis import CLASSES, Room, make_sample
@@ -37,21 +38,18 @@ def _positive_int(value, name):
 
 
 def _checked_rooms(rooms, split_path, split):
+    groups = {"train": "train_pool", "distill": "distill_train", "val": "val", "test": "test"}
+    if split not in groups:
+        raise ValueError("split must be train, distill, val, or test")
+    manifest = load_split(_path(split_path))
     if not isinstance(rooms, (list, tuple)) or not rooms:
-        raise ValueError("rooms must explicitly list at least one Area_3 room")
-    if any(not isinstance(room, str) or not re.fullmatch(r"Area_3/[A-Za-z0-9][A-Za-z0-9_-]*", room)
+        raise ValueError("rooms must explicitly list at least one S3DIS room")
+    if any(not isinstance(room, str) or not re.fullmatch(r"Area_[1-6]/[A-Za-z0-9][A-Za-z0-9_-]*", room)
            for room in rooms):
-        raise ValueError("Only explicit Area_3/room_name IDs are supported")
+        raise ValueError("Only explicit Area_1..Area_6/room_name IDs are supported")
     if len(set(rooms)) != len(rooms):
         raise ValueError("rooms must not contain duplicates")
-    manifest = json.loads(_path(split_path).read_text())
-    train = manifest.get("train_pool", manifest.get("train", []))
-    val, test = manifest.get("val", []), manifest.get("test", [])
-    if not all(isinstance(value, list) for value in (train, val, test)):
-        raise ValueError("Split train_pool/val/test entries must be lists")
-    if set(train) & (set(val) | set(test)) or set(val) & set(test):
-        raise ValueError("Training, validation, and test room splits overlap")
-    allowed = train if split == "train" else val
+    allowed = manifest[groups[split]]
     outside = set(rooms) - set(allowed)
     if outside:
         raise ValueError(f"Rooms are outside the {split} split: {sorted(outside)}")
@@ -213,7 +211,8 @@ class CachedS3DISBlocks(_RoomDataset):
         if phase not in ("distill", "finetune", "val"):
             raise ValueError("phase must be distill, finetune, or val")
         self.phase = phase
-        self._configure_rooms(room_cache_root, rooms, split_path, "val" if phase == "val" else "train", transform)
+        split = {"distill": "distill", "finetune": "train", "val": "val"}[phase]
+        self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
         self.requested_rooms = list(self.room_ids)
         self.npoints = _positive_int(npoints, "npoints")
         self.samples_per_epoch = _positive_int(samples_per_epoch, "samples_per_epoch")
@@ -298,8 +297,11 @@ class S3DISRoomFragments(_RoomDataset):
     """Bounded XY-cell fragments; every selected original point occurs once."""
 
     def __init__(self, room_cache_root, rooms, split_path, max_points=2048,
-                 block_size=1.5, smoke_max_points=None, transform=None, loop=1, seed=0):
-        self._configure_rooms(room_cache_root, rooms, split_path, "val", transform)
+                 block_size=1.5, smoke_max_points=None, transform=None, loop=1, seed=0,
+                 split="val"):
+        if split not in ("val", "test"):
+            raise ValueError("Room fragment split must be val or test")
+        self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
         self.max_points = _positive_int(max_points, "max_points")
         if not np.isfinite(block_size) or block_size <= 0:
             raise ValueError("block_size must be positive and finite")

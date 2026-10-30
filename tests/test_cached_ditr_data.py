@@ -161,6 +161,61 @@ class CachedDatasetTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 self.blocks(**overrides)
 
+    def test_explicit_distillation_subset_keeps_supervised_pool(self):
+        manifest = json.loads(self.split.read_text())
+        manifest["distill_train"] = self.train[:1]
+        self.split.write_text(json.dumps(manifest))
+        self.assertEqual(self.blocks().room_ids, self.train[:1])
+        self.assertEqual(self.blocks(phase="finetune", rooms=self.train).room_ids, self.train)
+        with self.assertRaisesRegex(ValueError, "outside the distill split"):
+            self.blocks(rooms=self.train, allow_missing_teacher_rooms=True)
+
+    def test_selected_distillation_subset_still_requires_its_teacher(self):
+        manifest = json.loads(self.split.read_text())
+        manifest["distill_train"] = self.train[1:]
+        self.split.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "missing or unverified teacher targets"):
+            self.blocks(rooms=self.train[1:])
+        with self.assertRaisesRegex(ValueError, "outside the distill split"):
+            self.blocks()
+
+    def test_supervised_rooms_outside_area3_need_no_teacher(self):
+        rooms = [f"Area_{area}/office_1" for area in (1, 2, 4, 6)]
+        for room_id in rooms:
+            write_room(self.source, room_id)
+        manifest = json.loads(self.split.read_text())
+        manifest["train_pool"] = rooms
+        self.split.write_text(json.dumps(manifest))
+        dataset = self.blocks(phase="finetune", rooms=rooms, teacher_roots=None)
+        for index, room_id in enumerate(rooms):
+            sample = dataset[index]
+            self.assertEqual(sample["room_id"], room_id)
+            self.assertNotIn("teacher_features", sample)
+            self.assertNotIn("valid_mask", sample)
+
+    def test_unused_heldout_errors_fail_before_dataset_selection(self):
+        manifest = json.loads(self.split.read_text())
+        for overrides in (dict(test="Area_5/office_1"), dict(test=[self.train[0]]),
+                          dict(class_names=CLASSES[::-1])):
+            self.split.write_text(json.dumps(dict(manifest, **overrides)))
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.blocks()
+            with self.subTest(fragments=overrides), self.assertRaises(ValueError):
+                self.fragments()
+
+    def test_test_rooms_cannot_enter_training_or_validation(self):
+        test_room = "Area_5/office_1"
+        for phase in ("distill", "finetune", "val"):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "outside"):
+                self.blocks(phase=phase, rooms=[test_room])
+        with self.assertRaisesRegex(ValueError, "outside the val split"):
+            self.fragments(rooms=[test_room])
+        with self.assertRaisesRegex(ValueError, "phase must be"):
+            self.blocks(phase="test", rooms=[test_room])
+        for split in ("train", "distill"):
+            with self.subTest(split=split), self.assertRaisesRegex(ValueError, "must be val or test"):
+                self.fragments(split=split)
+
     def test_validation_fixed_and_training_seeded(self):
         val = self.blocks(phase="val", rooms=self.val, npoints=8)
         np.testing.assert_array_equal(val[0]["point_ids"], val[0]["point_ids"])
@@ -249,6 +304,20 @@ class CachedDatasetTests(unittest.TestCase):
             collated = collate_fn([fragment])
             self.assertEqual(collated["offset"][-1], len(ids))
         np.testing.assert_array_equal(item["segment"], room.labels)
+        self.assertEqual(item["coverage_fraction"], 1)
+
+    def test_area5_test_fragments_cover_every_original_point(self):
+        room_id = "Area_5/office_1"
+        path = write_room(self.source, room_id)
+        dataset = self.fragments(rooms=[room_id], split="test")
+        item = dataset[0]
+        self.assertEqual(dataset.split, "test")
+        self.assertEqual(item["name"], "Area_5__office_1")
+        self.assertFalse(item["smoke"])
+        self.assertTrue(item["unique_coverage_verified"])
+        ids = np.concatenate([part["point_ids"].numpy() for part in item["fragment_list"]])
+        np.testing.assert_array_equal(np.sort(ids), np.arange(29))
+        np.testing.assert_array_equal(item["segment"], np.load(path / "labels.npy"))
         self.assertEqual(item["coverage_fraction"], 1)
 
     def test_eval_chunks_mix_the_cell_deterministically_without_duplicates(self):

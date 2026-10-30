@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "scripts/run_cached_pipeline.sh"
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
-PREP_PIN = "78befdb2a1cb3efa1a326fd2d4baa911ecff3db1"
+PREP_PIN = "2bcba889f35553b06411276459e96e8fe4971857"
 CLASSES = ["ceiling", "floor", "wall", "beam", "column", "window", "door", "table",
            "chair", "sofa", "bookcase", "board", "clutter"]
 
@@ -27,7 +27,8 @@ name = pathlib.Path(sys.argv[0]).name
 def log(kind, **values):
     row = dict(kind=kind, args=args, executable=sys.argv[0],
                gpu=os.environ.get('CUDA_VISIBLE_DEVICES'),
-               pythonpath=os.environ.get('PYTHONPATH'), **values)
+               pythonpath=os.environ.get('PYTHONPATH'),
+               eval_split=os.environ.get('EVAL_SPLIT'), eval_run=os.environ.get('EVAL_RUN'), **values)
     with open(os.environ['STUB_LOG'], 'a') as stream:
         stream.write(json.dumps(row) + '\n')
 
@@ -77,7 +78,8 @@ if name == 'system-python':
         print('No module named ensurepip', file=sys.stderr); sys.exit(19)
     if args[:2] == ['-m', 'venv']:
         log('venv'); fake_env(args[-1]); sys.exit(0)
-    os.execv(os.environ['STUB_REAL_PYTHON'], [os.environ['STUB_REAL_PYTHON'], *args])
+    flags = ['-I', '-S'] if os.environ.get('STUB_STDLIB_ONLY') else []
+    os.execv(os.environ['STUB_REAL_PYTHON'], [os.environ['STUB_REAL_PYTHON'], *flags, *args])
 # Prepared/new environment Python double. Runtime import checks succeed without CUDA work.
 if '-m' not in args:
     if os.environ.get('STUB_RUNTIME_FAIL'):
@@ -155,6 +157,20 @@ def make_assets(root):
     return arrays, teacher.parent/"index.json"
 
 
+def add_source_room(h, room_id):
+    room = h.arrays / room_id
+    shutil.copytree(h.arrays / "Area_3/hallway_5", room)
+    metadata = json.loads((room / "metadata.json").read_text())
+    metadata["source"]["room_id"] = room_id
+    (room / "metadata.json").write_text(json.dumps(metadata))
+
+
+def update_split(h, **groups):
+    split = json.loads(h.split.read_text())
+    split.update(groups)
+    h.split.write_text(json.dumps(split))
+
+
 class Harness:
     def __init__(self, tmp_path):
         self.root = tmp_path / "workspace with spaces"
@@ -225,7 +241,10 @@ def options(row):
     return dict(item.split("=",1) for item in args[args.index("--options")+1:])
 
 
-def test_dryrun_with_missing_assets_and_spaces_writes_nothing(h):
+@pytest.mark.parametrize("stdlib_only", [False, True])
+def test_dryrun_with_missing_assets_and_spaces_writes_nothing(h, stdlib_only):
+    if stdlib_only:
+        h.env["STUB_STDLIB_ONLY"] = "1"
     h.write_config(DB_ROOT=str(h.root/"future database"), WORK_ROOT=str(h.root/"future work"),
                    DITR_ROOT=str(h.root/"future ditr"), PREP_ROOT=str(h.root/"future prep"),
                    TRAIN_PYTHON=str(h.root/"future python"), PREP_PYTHON=str(h.root/"future prep python"),
@@ -241,7 +260,7 @@ def test_dryrun_with_missing_assets_and_spaces_writes_nothing(h):
 
 @pytest.mark.parametrize("changes", [{"DB_ROOT":"/path/to/your/DB"},{"GPU_ID":"0,1"},
                                       {"NUM_WORKERS":"0"},{"NPOINTS":"2"},{"SUPERVISED_EPOCHS":"0"},
-                                      {"RUN_NAME":"../escape"}])
+                                      {"RUN_NAME":"../escape"},{"EVAL_SPLIT":"train_pool"}])
 def test_invalid_settings_fail_before_writes(h, changes):
     result=h.run("all", **changes)
     assert result.returncode!=0
@@ -255,6 +274,7 @@ def test_train_order_environment_and_shared_supervised_overrides(h):
     assert [row["stage"] for row in rows]==["distill","finetune","scratch"]
     assert all(row["executable"]==str(h.python) and row["gpu"]=="2" for row in rows)
     assert all(row["pythonpath"].startswith(str(ROOT/"src")+os.pathsep+str(h.ditr)) for row in rows)
+    assert all(row["eval_split"] is None for row in rows)
     assert options(rows[1])==options(rows[2])
     for row in rows:
         settings=options(row)
@@ -282,7 +302,11 @@ def test_evaluate_both_checkpoints_without_teacher_and_protect_stale_outputs(h):
     h.index.unlink()
     result=h.run("evaluate")
     assert result.returncode==0, result.stderr+result.stdout
-    assert len([row for row in h.rows("runtime") if row["stage"]=="evaluate"])==2
+    evaluation = [row for row in h.rows("runtime") if row["stage"]=="evaluate"]
+    assert len(evaluation)==2
+    assert all(row["eval_split"]=="val" for row in evaluation)
+    assert [row["eval_run"] for row in evaluation]==[
+        str(h.run_root/"evaluate-finetune"), str(h.run_root/"evaluate-scratch")]
     before=len(h.rows("runtime"))
     result=h.run("evaluate")
     assert result.returncode!=0 and len(h.rows("runtime"))==before
@@ -534,3 +558,146 @@ def test_symlinked_virtualenv_interpreters_keep_their_environment(h, monkeypatch
     for executable in [*pipeline.python.values(), pipeline.system_python]:
         prefix=subprocess.check_output([executable, "-c", "import sys; print(sys.prefix)"], text=True).strip()
         assert prefix==str(environment)
+
+
+@pytest.mark.parametrize("stage", ["scratch", "finetune"])
+def test_non_area3_supervised_rooms_need_no_teacher_or_preprocessing(h, stage):
+    add_source_room(h, "Area_1/office_1")
+    add_source_room(h, "Area_2/hallway_1")
+    update_split(h, train_pool=["Area_1/office_1"], val=["Area_2/hallway_1"],
+                 test=["Area_5/office_1"])
+    h.index.unlink()
+    (h.bin/"nvcc").unlink()
+    encoder = h.root/"encoder.pth"
+    encoder.write_bytes(b"encoder")
+    result = h.run(stage, PREP_PYTHON=str(h.root/"absent prep"), DISTILLED_ENCODER=str(encoder))
+    assert result.returncode==0, result.stderr+result.stdout
+    assert [row["stage"] for row in h.rows("runtime")]==[stage]
+    assert not h.rows("prep") and not h.rows("uv")
+
+
+def test_distillation_requires_only_the_explicit_teacher_subset(h):
+    update_split(h, train_pool=["Area_3/office_10", "Area_1/office_1"],
+                 distill_train=["Area_3/office_10"], val=["Area_2/hallway_1"],
+                 test=["Area_5/office_1"])
+    result = h.run("distill", PREP_PYTHON=str(h.root/"absent prep"))
+    assert result.returncode==0, result.stderr+result.stdout
+    assert [row["stage"] for row in h.rows("runtime")]==["distill"]
+
+
+def test_cache_reuse_checks_source_rooms_outside_the_teacher_subset(h):
+    add_source_room(h, "Area_1/office_1")
+    update_split(h, train_pool=["Area_3/office_10", "Area_1/office_1"],
+                 distill_train=["Area_3/office_10"])
+    result = h.run("cache", PREP_PYTHON=str(h.root/"absent prep"))
+    assert result.returncode==0, result.stderr
+    array = h.arrays/"Area_1/office_1/xyz.npy"
+    array.write_bytes(array.read_bytes()+b"corrupted")
+    before = snapshot(h.arrays), snapshot(h.index.parent)
+    result = h.run("cache")
+    assert result.returncode!=0 and "SHA256 mismatch" in result.stderr
+    assert (snapshot(h.arrays), snapshot(h.index.parent))==before
+    assert not h.rows()
+
+
+@pytest.mark.parametrize("changes", [
+    {"test": ["Area_7/office_1"]},
+    {"test": ["Area_5/../office_1"]},
+    {"test": ["Area_5/office_1", "Area_5/office_1"]},
+    {"test": ["Area_3/office_10"]},
+    {"test": ["Area_3/hallway_5"]},
+    {"test": "Area_5/office_1"},
+    {"distill_train": ["Area_3/hallway_5"]},
+    {"distill_train": []},
+    {"class_names": list(reversed(CLASSES))},
+])
+def test_unused_invalid_split_fields_fail_before_any_commands(h, changes):
+    update_split(h, **changes)
+    result = h.run("distill")
+    assert result.returncode!=0
+    assert not h.rows() and not h.work.exists() and not h.run_root.exists()
+
+
+def test_legacy_train_alias_is_accepted(h):
+    split = json.loads(h.split.read_text())
+    split["train"] = split.pop("train_pool")
+    h.split.write_text(json.dumps(split))
+    result = h.run("scratch")
+    assert result.returncode==0, result.stderr
+
+
+def test_test_evaluation_uses_only_test_rooms_and_separate_outputs(h):
+    add_source_room(h, "Area_5/office_1")
+    update_split(h, test=["Area_5/office_1"])
+    assert h.run().returncode==0
+    assert h.run("evaluate").returncode==0
+    validation_before = {stage: snapshot(h.run_root/stage) for stage in
+                         ("evaluate-finetune", "evaluate-scratch")}
+    h.index.unlink()
+    shutil.rmtree(h.arrays/"Area_3")
+    result = h.run("evaluate", EVAL_SPLIT="test", PREP_PYTHON=str(h.root/"absent prep"))
+    assert result.returncode==0, result.stderr+result.stdout
+    evaluation = h.rows("runtime")[-2:]
+    assert all(row["stage"]=="evaluate" and row["eval_split"]=="test" for row in evaluation)
+    assert [row["eval_run"] for row in evaluation]==[
+        str(h.run_root/"evaluate-finetune-test"), str(h.run_root/"evaluate-scratch-test")]
+    assert {stage: snapshot(h.run_root/stage) for stage in validation_before}==validation_before
+    calls = len(h.rows("runtime"))
+    result = h.run("evaluate")
+    assert result.returncode!=0 and len(h.rows("runtime"))==calls
+
+
+def test_test_evaluation_requires_an_explicit_nonempty_test_split(h):
+    result = h.run("evaluate", EVAL_SPLIT="test")
+    assert result.returncode!=0 and "nonempty test" in result.stderr
+    assert not h.rows() and not h.run_root.exists()
+
+
+def test_evaluation_selection_does_not_change_training_environment_or_resume(h):
+    assert h.run("scratch", EVAL_SPLIT="test").returncode==0
+    receipt = h.run_root/"scratch/pipeline-settings.json"
+    before = receipt.read_bytes()
+    result = h.run("scratch", "--resume", EVAL_SPLIT="val")
+    assert result.returncode==0, result.stderr
+    assert all(row["eval_split"] is None for row in h.rows("runtime"))
+    assert receipt.read_bytes()==before
+
+
+@pytest.mark.parametrize("stage, arguments", [
+    ("setup", []), ("cache", []), ("all", []), ("all", ["--dry-run"]),
+])
+def test_area3_generator_rejects_missing_other_area_sources_before_mutation(h, stage, arguments):
+    fresh_settings(h)
+    update_split(h, train_pool=["Area_3/office_10", "Area_1/office_1"],
+                 distill_train=["Area_3/office_10"])
+    result = h.run(stage, *arguments)
+    assert result.returncode!=0
+    assert "Area_3 generator" in result.stderr and "Area_1/office_1" in result.stderr
+    assert not h.rows() and not h.work.exists() and not h.run_root.exists()
+
+
+def test_area3_generator_rejects_other_area_teacher_requirements_before_mutation(h):
+    fresh_settings(h)
+    update_split(h, train_pool=["Area_1/office_1"])
+    result = h.run("all")
+    assert result.returncode!=0 and "Area_3 generator" in result.stderr
+    assert not h.rows() and not h.work.exists() and not h.run_root.exists()
+
+
+def test_dryrun_allows_a_missing_split_manifest_without_writes(h):
+    h.write_config(S3DIS_SPLIT=str(h.root/"future split.json"), EVAL_SPLIT="test")
+    before = snapshot(h.root)
+    result = h.run("all", "--dry-run")
+    assert result.returncode==0, result.stderr
+    assert snapshot(h.root)==before
+    assert not h.rows()
+
+
+def test_launcher_import_needs_only_the_standard_library():
+    code = ("import runpy, sys\n"
+            "runpy.run_path(sys.argv[1])\n"
+            "assert 'numpy' not in sys.modules and 'torch' not in sys.modules\n")
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", code,
+                             str(ROOT/"scripts/cached_pipeline_guard.py")],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode==0, result.stderr

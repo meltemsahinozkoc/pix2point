@@ -30,7 +30,7 @@ Default storage:
 
 | Path | Contents |
 |---|---|
-| `WORK_ROOT/src/aligned-data` | Pinned preprocessing checkout `78befdb2a1cb3efa1a326fd2d4baa911ecff3db1` |
+| `WORK_ROOT/src/aligned-data` | Pinned preprocessing checkout `2bcba889f35553b06411276459e96e8fe4971857` |
 | `WORK_ROOT/src/ditr` | Pinned DITR checkout `f66d1dadb82e97ded7750567a043e4783305b01c` |
 | `WORK_ROOT/envs/{tools,preprocess,train}` | Separate tooling, teacher/preprocessing and training environments |
 | `DB_ROOT/pix2point/room_arrays` | Stable source arrays |
@@ -103,7 +103,7 @@ export DB_ROOT=/path/to/your/DB
 export PREP_ROOT="$(dirname "$PIX2POINT_ROOT")/pix2point-aligned"
 git clone --branch aligned-data-generation --single-branch \
   https://github.com/meltemsahinozkoc/pix2point.git "$PREP_ROOT"
-git -C "$PREP_ROOT" checkout --detach 78befdb2a1cb3efa1a326fd2d4baa911ecff3db1
+git -C "$PREP_ROOT" checkout --detach 2bcba889f35553b06411276459e96e8fe4971857
 python3.11 -m venv "$PREP_ROOT/.venv"
 export PREP_PYTHON="$PREP_ROOT/.venv/bin/python"
 "$PREP_PYTHON" -m pip install 'numpy<2'
@@ -159,7 +159,7 @@ export SCRATCH_RUN="$RUN_ROOT/scratch"
 export CUDA_VISIBLE_DEVICES=0
 ```
 
-`S3DIS_CACHE_ROOT/Area_3/<room>/` (or the existing `rooms/Area_3/<room>/` layout) contains `xyz.npy`, `rgb.npy`, `labels.npy`, `instance.npy` and `metadata.json`. The source files must be the exact stable room arrays used to create the teacher cache. A dense cache directory contains `teacher_features.npy` (N×384 float16), `point_ids.npy`, `valid_mask.npy`, `view_counts.npy`, `metadata.json` and `verification.json`. The reader checks source identities, original row order, artifact hashes, validity and normalization before sampling targets.
+`S3DIS_CACHE_ROOT/Area_<1-6>/<room>/` (or the existing `rooms/Area_<1-6>/<room>/` layout) contains `xyz.npy`, `rgb.npy`, `labels.npy`, `instance.npy` and `metadata.json`. The source files must be the exact stable room arrays used to create the teacher cache. A dense cache directory contains `teacher_features.npy` (N×384 float16), `point_ids.npy`, `valid_mask.npy`, `view_counts.npy`, `metadata.json` and `verification.json`. The reader checks source identities, original row order, artifact hashes, validity and normalization before sampling targets.
 
 The teacher index has a `rooms` list. Each requested training room needs a `VERIFIED` record with `room_id`, `root`, `metadata_sha256` and `verification_sha256`. For copied caches, save a new index with `root` values relative to that index, or absolute paths on your machine. Rebase only those index paths; preserve the cache metadata/verification bytes and matching source arrays. Training does not depend on old image paths stored as provenance. Do not regenerate features merely to change storage paths.
 
@@ -199,13 +199,49 @@ To resume an interrupted stage, use the **same config and settings** and append 
 
 ## Split, metrics and outputs
 
-The supplied Area 3 split has identical 18-room training membership for distillation, fine-tuning and scratch. Validation is `hallway_4`, `hallway_5`, `lounge_2`, `office_9`, `storage_2`; all five rooms are excluded from training. The two validation rooms without registered images need labels only. Area 5 is not used. Missing training targets fail by default rather than silently changing the comparison.
+The supplied Area 3 split has identical 18-room training membership for distillation, fine-tuning and scratch. Validation is `hallway_4`, `hallway_5`, `lounge_2`, `office_9`, `storage_2`; all five rooms are excluded from training. The two validation rooms without registered images need labels only. Area 5 is not used by this default manifest. Missing distillation targets fail by default rather than silently changing the selected rooms.
 
 Fixed validation block samples select `model_best.pth`. The separate test command partitions every original room point into bounded spatial fragments and independently checks that each point appears exactly once. Small fragments are padded inside the model and trimmed before scoring. Full-room metrics differ from checkpoint-selection block metrics.
 
 Outputs include resolved `config.py`, `run_manifest.json`, logs/TensorBoard events and official `model_last.pth`/`model_best.pth`; distillation also writes `encoder_last.pth`. Evaluation writes original-point predictions under `result/` and `metrics.json`: confusion matrix, per-class IoU, overall accuracy, point counts, `miou_13` (zero for absent-union classes) and `miou_present` (absent-union classes excluded), all on the 0–1 scale. Partial smoke samples cannot produce a full-room metrics report.
 
 The historical adapter run at source `d929ef8` completed 47/70 epochs, transferred 48 encoder tensors, and evaluated all 4,346,392 points in these five validation rooms: 40.29394% mIoU (13 classes), 78.42558% overall accuracy. This is an Area 3 subset result, separate from the earlier main-branch pilot. The full scratch benchmark has not run for this DITR adapter.
+
+## Custom room splits
+
+Set `S3DIS_SPLIT` to a separate JSON manifest to train/evaluate across S3DIS Areas 1–6. Keep `class_names` in the exact order below. `train_pool`, `val` and `test` are disjoint lists of explicit `Area_N/room_name` IDs; duplicate, malformed or overlapping rooms are rejected even in unused groups. `train_pool` and `val` must be nonempty; `test` may be empty until final testing is requested. The legacy `train` name is accepted in place of `train_pool`.
+
+```json
+{
+  "class_names": ["ceiling", "floor", "wall", "beam", "column", "window", "door", "table", "chair", "sofa", "bookcase", "board", "clutter"],
+  "train_pool": ["Area_1/office_1", "Area_3/office_10"],
+  "distill_train": ["Area_3/office_10"],
+  "val": ["Area_3/hallway_5"],
+  "test": ["Area_5/office_1"]
+}
+```
+
+`distill_train` is an optional nonempty subset of `train_pool`; omitting it preserves the default of distilling every training room. Only these selected distillation rooms need verified teacher caches. Fine-tuning and scratch use all `train_pool` rooms with identical supervised settings; validation and test rooms require source arrays and labels only. The training configs always use `val` for checkpoint selection, regardless of `EVAL_SPLIT`.
+
+Prepare missing source arrays independently with the pinned preprocessing checkout. For example, with `PREP_PYTHON`, `PREP_ROOT`, `DB_ROOT` and `S3DIS_CACHE_ROOT` set as above:
+
+```bash
+PYTHONPATH="$PREP_ROOT/src${PYTHONPATH:+:$PYTHONPATH}" \
+  "$PREP_PYTHON" -m aligned_data prepare \
+  --raw-root "$DB_ROOT/S3DIS/Stanford3dDataset_v1.2" \
+  --room-id Area_5/office_1 \
+  --room-cache "$S3DIS_CACHE_ROOT/Area_5/office_1"
+```
+
+Repeat for each required room lacking source arrays. `prepare` supports Areas 1–6, preserves annotation row identity and verifies compatible outputs on reuse; it does not need images or teacher inference. Reuse the original source arrays for existing teacher caches. The launcher’s automatic teacher generation remains the complete Area 3 workflow; prepare other areas separately before `setup`, `cache` or training.
+
+Run `evaluate` with `EVAL_SPLIT=val` in `pipeline.env` for full validation-room metrics. After checkpoint selection is complete, change only `EVAL_SPLIT=test` and run the same command for final test rooms:
+
+```bash
+bash scripts/run_cached_pipeline.sh evaluate --config pipeline.env
+```
+
+Validation outputs retain `evaluate-finetune` and `evaluate-scratch`; test outputs use `evaluate-finetune-test` and `evaluate-scratch-test`, so both evaluations can share the same `RUN_ROOT` and selected checkpoints. With the manual CLI, set `EVAL_SPLIT=test` and a distinct `EVAL_RUN` before loading `evaluate.py`. Changing the split manifest or training budget requires a fresh run; resume checks retain their split/settings hashes. Separate environment files and individual stage commands can set different distillation and supervised block budgets.
 
 ## Tests
 
