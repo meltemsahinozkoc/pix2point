@@ -1,6 +1,7 @@
 """Raw annotation identity tests; TMPDIR chooses the temporary data location."""
 from pathlib import Path
 import json
+import shutil
 import tempfile
 import unittest
 import numpy as np
@@ -74,10 +75,37 @@ class RoomTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Unexpected annotation"):
             self.prepare()
 
-    def test_area_and_path_scope_rejected(self):
-        for room in ["Area_5/office_1", "Area_3/../office_1", "Area_3/office_1/extra"]:
+    def test_all_areas_preserve_arrays_identity_and_verified_reuse(self):
+        self.prepare()
+        expected = {p.name: p.read_bytes() for p in self.output.glob("*.npy")}
+        for area in range(1, 7):
+            room_id = f"Area_{area}/office_1"
+            annotation_dir = self.raw / room_id / "Annotations"
+            if area != 3:
+                shutil.copytree(self.ann, annotation_dir)
+            output = self.base / "all-area-cache" / room_id
+            with self.subTest(area=area):
+                self.assertEqual(prepare_room(self.raw, room_id, output), output)
+                self.assertEqual({p.name: p.read_bytes() for p in output.glob("*.npy")}, expected)
+                metadata_bytes = (output / "metadata.json").read_bytes()
+                metadata = json.loads(metadata_bytes)
+                self.assertEqual(metadata["source"]["room_id"], room_id)
+                self.assertTrue(all(row["path"].startswith(room_id + "/Annotations/")
+                                    for row in metadata["source"]["annotation_files"]))
+                self.assertEqual(prepare_room(self.raw, room_id, output), output)
+                self.assertEqual((output / "metadata.json").read_bytes(), metadata_bytes)
+        area5 = self.base / "all-area-cache/Area_5/office_1"
+        np.save(area5 / "xyz.npy", np.zeros((5, 3), dtype=np.float64))
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            prepare_room(self.raw, "Area_5/office_1", area5)
+
+    def test_invalid_area_and_path_rejected_without_output(self):
+        for room in ["Area_0/office_1", "Area_7/office_1", "Area_3/../office_1",
+                     "Area_3/office_1/extra", "/Area_5/office_1", "Area_5/office",
+                     "Area_5/office_1\\extra", None, 5]:
             with self.subTest(room=room), self.assertRaises(ValueError):
-                prepare_room(self.raw,room,self.output)
+                prepare_room(self.raw, room, self.output)
+            self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

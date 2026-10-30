@@ -64,14 +64,14 @@ def _validate_existing(target, source):
 
 
 def prepare_room(s3dis_root, room_id, room_cache):
-    """Prepare one Area_3 room and return its exact output directory.
+    """Prepare one S3DIS Area_1..Area_6 room and return its exact output directory.
 
     Annotation files sort by class then numeric instance number; original rows
     are never reordered. Existing outputs are verified and reused. New outputs
     become visible only after all arrays and their metadata have been written.
     """
-    if not isinstance(room_id, str) or re.fullmatch(r"Area_3/[A-Za-z]+_\d+", room_id) is None:
-        raise ValueError("prepare_room currently requires an Area_3/room_name ID")
+    if not isinstance(room_id, str) or re.fullmatch(r"Area_[1-6]/[A-Za-z]+_\d+", room_id) is None:
+        raise ValueError("prepare_room requires an Area_1..Area_6/room_number ID")
     root = Path(s3dis_root).expanduser().resolve()
     target = Path(room_cache).expanduser().resolve()
     files = _object_files(root / room_id / "Annotations")
