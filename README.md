@@ -53,11 +53,13 @@ Scratch matches the midterm report: best mIoU 39.64, point accuracy 74.18, best 
 | Method | Best mIoU | Point acc. | Best epoch | Last-10 mIoU | Epoch-30 mIoU | Epoch-30 acc. |
 |---|---:|---:|---:|---:|---:|---:|
 | Scratch | 39.64 | 74.18 | 23 | 36.14 | 35.66 | 71.24 |
-| joint | 42.14 | 71.89 | 25 | 39.40 | 39.57 | 74.88 |
-| random | 44.60 | 74.01 | 29 | 40.17 | 38.80 | 71.62 |
-| consistency | 43.57 | 75.54 | 20 | 40.02 | 40.31 | 75.00 |
+| patch reliability | <u>44.39</u> | **76.17** | 17 | **40.33** | 37.50 | 70.55 |
+| random | **44.60** | 74.01 | 29 | <u>40.17</u> | 38.80 | 71.62 |
 | bilinear | 43.77 | 74.66 | 25 | 40.10 | 39.46 | 73.82 |
-| patch reliability | 44.39 | 76.17 | 17 | 40.33 | 37.50 | 70.55 |
+| joint | 42.14 | 71.89 | 25 | 39.40 | <u>39.57</u> | <u>74.88</u> |
+| consistency | 43.57 | <u>75.54</u> | 20 | 40.02 | **40.31** | **75.00** |
+
+Rows are ordered by epoch-30 mIoU, lowest at the top. In each score column, **bold** is the highest value and <u>underline</u> is the second highest. Best epoch is not ranked.
 
 At a fixed budget of 30 epochs, consistency is highest, 40.31 against the scratch epoch-30 mIoU of 35.66. The best checkpoint is a different ranking: random 44.60, then patch reliability 44.39. Last-10 mIoU is highest for patch reliability at 40.33. Consistency's best epoch is 20, so that checkpoint is outside the last-10 window. Patch reliability peaks at epoch 17 and is second lowest by epoch 30, above scratch only.
 
@@ -70,11 +72,11 @@ Per-class IoU (%) at each run's best epoch:
 | Method | ceil. | floor | wall | beam | col. | wind. | door | table | chair | sofa | bookc. | board | clutter |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Scratch | 89.47 | 89.04 | 63.34 | 17.67 | 0.90 | 30.26 | 56.13 | 43.25 | 37.86 | 0.14 | 23.71 | 22.53 | 41.01 |
-| joint | 87.57 | 93.13 | 62.27 | 44.63 | 10.52 | 22.09 | 54.69 | 45.86 | 34.89 | 5.57 | 22.80 | 31.83 | 32.03 |
-| random | 93.15 | 94.81 | 60.52 | 42.53 | 5.95 | 29.18 | 53.95 | 47.99 | 44.00 | 14.96 | 26.11 | 28.19 | 38.39 |
-| consistency | 92.73 | 93.04 | 62.85 | 37.35 | 7.38 | 35.06 | 57.58 | 46.46 | 41.48 | 1.05 | 28.94 | 18.61 | 43.94 |
-| bilinear | 89.50 | 94.05 | 63.44 | 45.74 | 9.23 | 20.71 | 58.03 | 46.83 | 41.78 | 3.69 | 24.87 | 29.85 | 41.24 |
-| patch reliability | 92.53 | 93.09 | 63.55 | 40.07 | 10.75 | 33.24 | 58.88 | 49.49 | 38.44 | 0.01 | 22.74 | 30.65 | 43.57 |
+| patch reliability | 92.53 | 93.09 | **63.55** | 40.07 | **10.75** | <u>33.24</u> | **58.88** | **49.49** | 38.44 | 0.01 | 22.74 | <u>30.65</u> | <u>43.57</u> |
+| random | **93.15** | **94.81** | 60.52 | 42.53 | 5.95 | 29.18 | 53.95 | <u>47.99</u> | **44.00** | **14.96** | <u>26.11</u> | 28.19 | 38.39 |
+| bilinear | 89.50 | <u>94.05</u> | <u>63.44</u> | **45.74** | 9.23 | 20.71 | <u>58.03</u> | 46.83 | <u>41.78</u> | 3.69 | 24.87 | 29.85 | 41.24 |
+| joint | 87.57 | 93.13 | 62.27 | <u>44.63</u> | <u>10.52</u> | 22.09 | 54.69 | 45.86 | 34.89 | <u>5.57</u> | 22.80 | **31.83** | 32.03 |
+| consistency | <u>92.73</u> | 93.04 | 62.85 | 37.35 | 7.38 | **35.06** | 57.58 | 46.46 | 41.48 | 1.05 | **28.94** | 18.61 | **43.94** |
 
 Beam is higher than scratch (17.67) for every distilled policy. Bilinear reaches 45.74. Board is lower than scratch only for consistency (18.61 against 22.53). Sofa reaches 14.96 for random and stays near zero for patch reliability (0.01).
 
