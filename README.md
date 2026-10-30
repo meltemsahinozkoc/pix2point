@@ -2,21 +2,9 @@
 
 Distil frozen **DINOv2-S** features into a lightweight **DGCNN** for 3D semantic segmentation. This framework combines the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed teacher cache and Meltem's DGCNN.
 
-## Pipeline
-
-1. **Geometry:** project S3DIS points into registered Stanford2D3DS images and check depth visibility.
-2. **Teacher cache:** extract DINOv2-S features, sample them at visible points, average views and L2-normalize. Save targets by original point ID.
-3. **Distillation:** train DGCNN on XYZRGB blocks with masked cosine loss against cached targets.
-4. **Fine-tuning and evaluation:** transfer the encoder, train with semantic labels and evaluate complete rooms. Scratch uses the same supervised settings with a fresh model.
-
-DINOv2 runs during cache generation. Student training and inference use XYZRGB point clouds.
-
 ## 1. Install the data
 
-Download and extract:
-
-- **S3DIS:** `Stanford3dDataset_v1.2.zip` from the [ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/). Use original coordinates, not `Aligned_Version`.
-- **Stanford2D3DS:** `area_3_no_xyz.tar` from [Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf); login/access approval may be required. XYZ comes from S3DIS.
+Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Use original S3DIS coordinates, not `Aligned_Version`. Redivis may require login/access approval. Keep all 23 Area 3 rooms:
 
 ```text
 /path/to/your/DB/
@@ -24,56 +12,51 @@ Download and extract:
 └── Stanford2D3DS/area_3/data/{rgb,depth,pose}/
 ```
 
-Keep all 23 Area 3 rooms. See [extraction commands and folder checks](docs/cached_dgcnn_baseline.md#install-the-data).
+See [extraction commands](docs/cached_dgcnn_baseline.md#install-the-data). Dataset access, the NVIDIA driver and CUDA toolkit are installed manually. A fresh training environment needs Python 3.11, Git, a C++ compiler, a CUDA GPU and CUDA 12.4 `nvcc`; an existing prepared training interpreter can be reused without a compiler.
 
-## 2. Generate the cache
-
-From this repository root, prepare a separate preprocessing checkout (Python 3.11; CUDA 12.4 wheels):
+## 2. Edit the config and run
 
 ```bash
-export PIX2POINT_ROOT="$PWD"
-export DB_ROOT=/path/to/your/DB
-export PREP_ROOT="$(dirname "$PIX2POINT_ROOT")/pix2point-aligned"
-git clone --branch aligned-data-generation --single-branch \
-  https://github.com/meltemsahinozkoc/pix2point.git "$PREP_ROOT"
-git -C "$PREP_ROOT" checkout --detach c95092d66d54cf835fadbac62f23388a174a0542
-python3.11 -m venv "$PREP_ROOT/.venv"
-export PREP_PYTHON="$PREP_ROOT/.venv/bin/python"
-"$PREP_PYTHON" -m pip install 'numpy<2'
-"$PREP_PYTHON" -m pip install torch==2.4.1 torchvision==0.19.1 \
-  --index-url https://download.pytorch.org/whl/cu124
-PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/setup_aligned_data.sh" "$DB_ROOT"
-PYTHON="$PREP_PYTHON" bash "$PREP_ROOT/scripts/generate_area3.sh" "$DB_ROOT" --device cuda:0
+cp configs/cached_dgcnn/pipeline.env.example pipeline.env
+# Edit pipeline.env using the table below.
+bash scripts/run_cached_pipeline.sh all --config pipeline.env --dry-run
+bash scripts/run_cached_pipeline.sh all --config pipeline.env
 ```
 
-Setup downloads and checks **DINOv2-S**. Generation creates source arrays for 23 rooms and teacher caches for 21. `hallway_5` and `storage_2` have no matching camera-room names; neighboring-room images are not used.
+| Setting in `pipeline.env` | What to edit |
+|---|---|
+| `DB_ROOT` **required** | Replace `/path/to/your/DB` with your absolute data/storage path. |
+| `WORK_ROOT` | Dedicated checkouts and virtual environments; defaults under `DB_ROOT`. |
+| `GPU_ID` | One physical GPU number, such as `0` or `2`. Inside the process it is `cuda:0`. |
+| `RUN_NAME` | A new run name; outputs default to `DB_ROOT/pix2point-runs/RUN_NAME`. |
+| `CUDA_HOME` | CUDA 12.4 toolkit directory when preparing a fresh training environment. |
+| `SEED`, epochs, batch, points, workers | Optional controls; defaults are in the example. Supervised settings are shared. |
+| `TRAIN_PYTHON`, source/cache paths | Uncomment overrides to reuse prepared environments and verified assets; see the [runbook](docs/cached_dgcnn_baseline.md#pipeline-launcher). |
 
-Outputs: `$DB_ROOT/pix2point/room_arrays` and `$DB_ROOT/pix2point/teacher/Area_3/index.json`. See [cache details and reuse](docs/cached_dgcnn_baseline.md#generate-the-teacher-cache).
+`all` prepares the pinned checkouts and separate virtual environments, sets up DINOv2-S, generates or reuses the cache, then trains and evaluates. Existing verified caches and prepared interpreters are reused. When a new environment is needed, missing `uv` is installed into an isolated tools environment. The launcher stops on the first failure and preserves existing output directories. `pipeline.env` is ignored by Git and is sourced as trusted Bash assignments.
 
-## 3. Train and evaluate
+| Stage command | Runs |
+|---|---|
+| `all` | setup → cache → distill → fine-tune → scratch → evaluate both |
+| `setup` / `cache` | Prepare required software / generate or validate existing cache |
+| `train` | distill → fine-tune → scratch |
+| `distill` / `finetune` / `scratch` | One training stage |
+| `evaluate` | Full-room evaluation of fine-tune and scratch checkpoints |
 
-First follow the [pinned DITR environment setup](docs/cached_dgcnn_baseline.md#setup) and [cache/output path configuration](docs/cached_dgcnn_baseline.md#existing-data-and-cache-paths). Then run:
+Replace `all` with a stage name to run it separately. Add `--dry-run` to print commands without running stages. Resume one existing launcher run with, for example, `finetune --config pipeline.env --resume`; keep its original settings. [Details and manual commands](docs/cached_dgcnn_baseline.md#pipeline-launcher) are in the runbook.
 
-```bash
-"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/distill.py"
-export DISTILLED_ENCODER="$DISTILL_RUN/model/encoder_last.pth"
-"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/finetune.py"
-"$PYTHON" -m ditr_dgcnn train --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/scratch.py"
-export SEGMENTATION_CHECKPOINT="$FINETUNE_RUN/model/model_best.pth"
-export EVAL_RUN="$RUN_ROOT/evaluate-finetune"
-"$PYTHON" -m ditr_dgcnn test --config-file "$PIX2POINT_ROOT/configs/cached_dgcnn/evaluate.py"
-```
+## Pipeline and code
 
-The supplied split uses **18 Area 3 training rooms and 5 validation rooms**, including the two rooms without teacher caches. Results include mIoU, per-class IoU and accuracy. [Scratch evaluation, resume and settings](docs/cached_dgcnn_baseline.md#training-scratch-and-evaluation) are in the runbook.
+**Geometry → DINOv2-S cache → masked cosine distillation → strict encoder transfer → supervised fine-tuning / scratch → full-room evaluation.** Points keep their original row IDs through projection and sampling. DINOv2 runs during cache generation; student training and inference use XYZRGB only.
 
-## Code map
+The supplied split has **18 Area 3 training rooms and 5 validation rooms**. Generation produces 23 source rooms and 21 teacher caches. The two rooms without matching camera-room images, `hallway_5` and `storage_2`, are held out; neighboring-room images are not used. Evaluation reports mIoU, per-class IoU and accuracy over every room point.
 
 | Location | Purpose |
 |---|---|
-| Separate `aligned-data-generation` checkout | Geometry, DINOv2-S features and aligned cache generation |
-| `src/ditr_dgcnn/{cache,data}.py` | Cache lookup by point ID; training blocks and evaluation fragments |
-| `src/ditr_dgcnn/{model,trainer,checkpoint,runtime}.py` | DGCNN, official DITR integration and encoder transfer |
-| `src/ditr_dgcnn/{metrics.py,_vendor/}` | Evaluation metrics and preserved model/sampler source |
-| `configs/cached_dgcnn/` | Room split and distillation, fine-tuning, scratch and evaluation configs |
+| `scripts/run_cached_pipeline.sh`, `configs/cached_dgcnn/pipeline.env.example` | Pipeline launcher and editable settings |
+| Separate pinned `aligned-data-generation` checkout | Geometry, frozen DINOv2-S features and verified cache generation |
+| `src/ditr_dgcnn/{cache,data}.py` | Target lookup by point ID, sampled blocks and complete room fragments |
+| `src/ditr_dgcnn/{model,trainer,checkpoint,runtime}.py` | Preserved DGCNN, original DITR lifecycle and encoder transfer |
+| `src/ditr_dgcnn/{metrics.py,_vendor/}`, `configs/cached_dgcnn/` | Metrics, source provenance, split and shared stage settings |
 
-Keep data, caches, weights and run outputs outside Git. For the team, earlier results, references and deadlines, see the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).
+Keep data, weights and run outputs outside Git. For earlier results, team details and deadlines, see the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).

@@ -13,6 +13,59 @@ This framework runs **cached distillation → encoder transfer → supervised fi
 
 DITR's image-based `DefaultDistiller` is replaced by the cache adapter. `CachedTrainer` subclasses the official trainer and changes only the empty-target step: it skips model, BatchNorm, optimizer and scheduler updates and logs `skipped_batch`. The preserved student receives XYZ + RGB, constructs its first kNN graph from XYZ and later graphs from learned features. It is not DITR's original PTv3 backbone.
 
+## Pipeline launcher
+
+Copy `configs/cached_dgcnn/pipeline.env.example` to the repository's ignored `pipeline.env`, set `DB_ROOT`, and review the remaining values. It is a trusted Bash file sourced by the launcher; keep it to quoted assignments. Run from any working directory by passing absolute script/config paths:
+
+```bash
+bash /path/to/pix2point/scripts/run_cached_pipeline.sh all \
+  --config /path/to/pix2point/pipeline.env --dry-run
+bash /path/to/pix2point/scripts/run_cached_pipeline.sh all \
+  --config /path/to/pix2point/pipeline.env
+```
+
+`all` runs `setup → cache → distill → finetune → scratch → evaluate`. `train` runs the three training stages. `evaluate` scores both supervised checkpoints in separate directories. Individual `setup`, `cache`, `distill`, `finetune` and `scratch` commands use the same config. Execution stops on the first error. Dry-run prints the planned commands without cloning, installing, creating output directories or invoking training/cache generation; missing future environments/data are allowed.
+
+Default storage:
+
+| Path | Contents |
+|---|---|
+| `WORK_ROOT/src/aligned-data` | Pinned preprocessing checkout `c95092d66d54cf835fadbac62f23388a174a0542` |
+| `WORK_ROOT/src/ditr` | Pinned DITR checkout `f66d1dadb82e97ded7750567a043e4783305b01c` |
+| `WORK_ROOT/envs/{tools,preprocess,train}` | Separate tooling, teacher/preprocessing and training environments |
+| `DB_ROOT/pix2point/room_arrays` | Stable source arrays |
+| `DB_ROOT/pix2point/teacher/Area_3/index.json` | Verified teacher cache index |
+| `DB_ROOT/pix2point-runs/RUN_NAME` | `distill`, `finetune`, `scratch`, `evaluate-finetune`, `evaluate-scratch` outputs |
+
+`WORK_ROOT` defaults to `DB_ROOT/pix2point-work`. `GPU_ID` is one nonnegative physical GPU number; the launcher sets `CUDA_VISIBLE_DEVICES` and passes `cuda:0` to cache generation. `SYSTEM_PYTHON` runs the launcher helper (Python 3.11 or newer); creating environments requires Python 3.11 with `venv` and `ensurepip`. Setup checks Git before installation. Creating the training environment also checks the selected GPU, a C++ compiler and CUDA 12.4 `nvcc`, selected with `CUDA_HOME`. Preparing only the preprocessing environment uses wheels and needs no CUDA compiler. Drivers, toolkits and authenticated datasets stay manual prerequisites. If uv is absent and a new environment is needed, setup installs `uv==0.9.5` only into the dedicated tools environment. Existing checkouts must match their pins and have no tracked changes; the launcher does not reset or update them.
+
+To use existing assets, uncomment these overrides in `pipeline.env`:
+
+```bash
+DITR_ROOT="/absolute/path/to/pinned-ditr"
+TRAIN_PYTHON="/absolute/path/to/prepared-venv/bin/python"
+S3DIS_CACHE_ROOT="/absolute/path/to/source-room-arrays"
+ALIGNED_INDEX="/absolute/path/to/verified-teacher/index.json"
+S3DIS_SPLIT="/absolute/path/to/room-split.json"
+RUN_ROOT="/absolute/path/to/new-run"
+```
+
+`PREP_ROOT` and `PREP_PYTHON` similarly select an existing preprocessing checkout/interpreter. Prepared interpreters are reused without package installation. The launcher places this checkout's adapter source first on `PYTHONPATH`, so an older editable installation cannot take precedence. `train` and individual training/evaluation commands never create environments implicitly. Scratch and evaluation need no teacher index; fine-tuning needs only source arrays and an encoder checkpoint, and resumed fine-tuning skips encoder transfer.
+
+A supplied existing teacher index is validated and reused without changing cache metadata or verification files. `cache` and `all` check SHA256 hashes of the selected source and teacher arrays; training preflight checks index/metadata identity, then the training reader performs the full array checks. Custom source/index paths are reuse-only: the pinned all-Area3 generator supports the canonical `DB_ROOT` layout. If those custom targets are missing, the launcher fails instead of generating at a different location. A complete cache avoids teacher setup/download and preprocessing-environment preparation when those are unnecessary.
+
+Optional training controls are `SEED`, `DISTILL_EPOCHS`, `SUPERVISED_EPOCHS`, `BATCH_SIZE`, `NPOINTS`, `NUM_WORKERS`, `SAMPLES_PER_EPOCH`, `VAL_SAMPLES`, `VAL_BATCH_SIZE` and `EVAL_MAX_POINTS`. The launcher sets `epoch` and `eval_epoch` together and propagates the seed to training, validation and evaluation samplers. Fine-tuning and scratch receive identical supervised overrides.
+
+Use a fresh `RUN_NAME`/`RUN_ROOT` for a new experiment. Existing nonempty stage directories are protected. To resume a **single stage previously started by this launcher**, keep its settings and run:
+
+```bash
+bash scripts/run_cached_pipeline.sh finetune --config pipeline.env --resume
+```
+
+Resume requires `model/model_last.pth` and the stage's `pipeline-settings.json`; the launcher compares settings and split/config hashes before restoring upstream state. `--resume` is rejected for `all`, `train`, `setup`, `cache` and `evaluate`. For a legacy run created with the manual CLI, use the manual resume instructions below. `DISTILLED_ENCODER`, `FINETUNE_CHECKPOINT` and `SCRATCH_CHECKPOINT` can select existing checkpoints for individual fine-tune/evaluate commands.
+
+The manual steps below remain available when preparing components separately.
+
 ## Install the data
 
 Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Redivis may require sign-in and access approval. Use original S3DIS v1.2 coordinates; the separate `Aligned_Version` is rotated and does not match the camera geometry used here. Keep all 23 Area 3 annotation folders and complete RGB, depth and pose folders:
