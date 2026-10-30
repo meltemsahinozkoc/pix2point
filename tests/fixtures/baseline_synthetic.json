@@ -1,8 +1,8 @@
 {
   "kind": "SYNTHETIC_SMOKE",
-  "data_root": "/home/nas3/user/wooseok/DB/S3DIS/synthetic-smoke/raw",
-  "cache_root": "/home/nas3/user/wooseok/DB/S3DIS/synthetic-smoke/cache",
-  "output_dir": "runs/nick-synthetic-smoke",
+  "data_root": "synthetic/raw",
+  "cache_root": "synthetic/cache",
+  "output_dir": "synthetic/output",
   "split_seed": 0,
   "seed": 0,
   "label_fraction": 0.25,
