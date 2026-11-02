@@ -27,3 +27,6 @@ venv.bak/
 .agent_reports/
 
 _mso/
+
+# Local trusted pipeline settings (machine-specific paths).
+/pipeline.env

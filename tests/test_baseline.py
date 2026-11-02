@@ -30,7 +30,7 @@ def nas_fixture():
 
 
 def config_for(parent, root, output):
-    config = json.loads((REPO / "configs_exp/nick-baseline/synthetic-smoke.json").read_text())
+    config = json.loads((REPO / "tests/fixtures/baseline_synthetic.json").read_text())
     config.update(data_root=str(root), cache_root=str(parent / "cache"), output_dir=str(output),
                   num_points=32, batch_size=2, epochs=1, steps_per_epoch=1, k=4, emb_dims=32)
     return config

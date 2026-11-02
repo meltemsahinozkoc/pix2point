@@ -7,7 +7,7 @@
 - Individual research questions will be defined after the midterm, informed by the baseline and its observed limitations.
 - This plan lists course deadlines only. Internal checkpoints and internal draft deadlines have been removed.
 
-See [README.md](../README.md) for the baseline architecture, losses, data protocol, and reproduction records.
+See the [midterm overview](midterm_overview.md) for the baseline architecture, losses, data protocol, and reproduction records.
 
 ## Course deadlines
 
@@ -67,7 +67,7 @@ If teacher correspondence, data access, or training blocks the pilot, name the b
 
 Count each evaluated original point once. If blocks overlap, merge predictions by point ID before calculating the confusion matrix. If the pilot evaluates only a fixed point sample, document the sampling and coverage and label the metrics accordingly. Do not present sample-level or incomplete-class metrics as full-dataset benchmark scores.
 
-Measured pilot results (seed 0, 25% labelled rooms, all points of the 42 validation rooms): best validation mIoU 44.19% with the Area 3 distilled initialisation and 39.64% for the matched scratch control. Per-stage records are listed in the README under Baseline evidence and results.
+Measured pilot results (seed 0, 25% labelled rooms, all points of the 42 validation rooms): best validation mIoU 44.19% with the Area 3 distilled initialisation and 39.64% for the matched scratch control. Per-stage records are listed in the [midterm overview](midterm_overview.md#baseline-evidence-and-results).
 
 ### Report structure and checklist
 

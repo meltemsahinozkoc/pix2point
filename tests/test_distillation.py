@@ -263,8 +263,8 @@ def test_synthetic_end_to_end_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "NAS_ROOT", tmp_path)
     raw, cache_root = tmp_path / "raw", tmp_path / "cache"
     synthetic_fixture(raw)
-    base = json.loads((REPO / "configs_exp/nick-baseline/synthetic-smoke.json").read_text())
-    base.update(data_root=str(raw), cache_root=str(cache_root))
+    base = json.loads((REPO / "tests/fixtures/baseline_synthetic.json").read_text())
+    base.update(data_root=str(raw), cache_root=str(cache_root), output_dir=str(tmp_path / "baseline"))
     prepare(base)
     manifest = json.loads(next(cache_root.glob("split-*.json")).read_text())
     area1 = [r for r in manifest["train_pool"] + manifest["val"] if r.startswith("Area_1/")]

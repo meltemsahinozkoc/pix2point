@@ -1,0 +1,47 @@
+{
+  "class_names": [
+    "ceiling",
+    "floor",
+    "wall",
+    "beam",
+    "column",
+    "window",
+    "door",
+    "table",
+    "chair",
+    "sofa",
+    "bookcase",
+    "board",
+    "clutter"
+  ],
+  "train_pool": [
+    "Area_3/WC_1",
+    "Area_3/WC_2",
+    "Area_3/conferenceRoom_1",
+    "Area_3/hallway_1",
+    "Area_3/hallway_2",
+    "Area_3/hallway_3",
+    "Area_3/hallway_6",
+    "Area_3/lounge_1",
+    "Area_3/office_1",
+    "Area_3/office_10",
+    "Area_3/office_2",
+    "Area_3/office_3",
+    "Area_3/office_4",
+    "Area_3/office_5",
+    "Area_3/office_6",
+    "Area_3/office_7",
+    "Area_3/office_8",
+    "Area_3/storage_1"
+  ],
+  "val": [
+    "Area_3/hallway_4",
+    "Area_3/hallway_5",
+    "Area_3/lounge_2",
+    "Area_3/office_9",
+    "Area_3/storage_2"
+  ],
+  "test": [],
+  "description": "Area 3: identical 18 training rooms for distillation, fine-tuning and scratch; five held-out validation rooms including two without registered views.",
+  "provenance": "Room lists and class order from cached-dgcnn-area3-18train-20261023/split.json; portable path-free copy."
+}
