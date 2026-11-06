@@ -1,63 +1,67 @@
 # Pixels to Points (pix2point)
 
-Distil frozen **DINOv2-S** features into a lightweight **DGCNN** for 3D semantic segmentation. This framework combines the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed teacher cache and Meltem's DGCNN.
+Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentation. The pipeline uses the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed dense targets and Meltem's preserved model. Student training and inference use XYZRGB only.
 
 ## 1. Install the data
 
-Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Use original S3DIS coordinates, not `Aligned_Version`. Redivis may require login/access approval. Keep all 23 Area 3 rooms:
+Download raw **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and all **Stanford2D3DS no_xyz areas** from [Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf): `area_1`, `area_2`, `area_3`, `area_4`, `area_5a`, `area_5b`, `area_6`. Use original S3DIS coordinates; the separate `Aligned_Version` does not match this raw-coordinate camera pipeline. The no_xyz archives supply RGB, depth and poses; XYZRGB points come from S3DIS. Dataset access may require sign-in.
 
 ```text
 /path/to/your/DB/
-├── S3DIS/Stanford3dDataset_v1.2/Area_3/<room>/Annotations/*.txt
-└── Stanford2D3DS/area_3/data/{rgb,depth,pose}/
+├── S3DIS/Stanford3dDataset_v1.2/Area_<1..6>/<room>/Annotations/*.txt
+└── Stanford2D3DS/<area_1|area_2|area_3|area_4|area_5a|area_5b|area_6>/data/
+    ├── rgb/*.png
+    ├── depth/*.png
+    └── pose/*.json
 ```
 
-See [extraction commands](docs/cached_dgcnn_baseline.md#install-the-data). Dataset access, the NVIDIA driver and CUDA toolkit are installed manually. A fresh training environment needs Python 3.11, Git, a C++ compiler, a CUDA GPU and CUDA 12.4 `nvcc`; an existing prepared training interpreter can be reused without a compiler.
+[Extraction and existing-path instructions](docs/cached_dgcnn_baseline.md#full-s3dis-protocol) are in the runbook. Fresh setup needs Linux, Python 3.11, Git, a C++ compiler, an NVIDIA GPU/driver and CUDA 12.4 `nvcc`. Prepared interpreters can be reused without a compiler.
 
 ## 2. Edit the config and run
 
 ```bash
-cp configs/cached_dgcnn/pipeline.env.example pipeline.env
+cp configs/cached_dgcnn/full_s3dis.env.example pipeline.env
 # Edit pipeline.env using the table below.
 bash scripts/run_cached_pipeline.sh all --config pipeline.env --dry-run
 bash scripts/run_cached_pipeline.sh all --config pipeline.env
 ```
 
-| Setting in `pipeline.env` | What to edit |
+| Setting | What to edit |
 |---|---|
-| `DB_ROOT` **required** | Replace `/path/to/your/DB` with your absolute data/storage path. |
-| `WORK_ROOT` | Dedicated checkouts and virtual environments; defaults under `DB_ROOT`. |
-| `GPU_ID` | One physical GPU number, such as `0` or `2`. Inside the process it is `cuda:0`. |
-| `RUN_NAME` | A new run name; outputs default to `DB_ROOT/pix2point-runs/RUN_NAME`. |
-| `CUDA_HOME` | CUDA 12.4 toolkit directory when preparing a fresh training environment. |
-| `SEED`, epochs, batch, points, workers | Optional controls; defaults are in the example. Supervised settings are shared. |
-| `S3DIS_SPLIT`, `EVAL_SPLIT` | Optional explicit room manifest; evaluation uses `val` by default or `test` for final testing. |
-| `TRAIN_PYTHON`, source/cache paths | Uncomment overrides to reuse prepared environments and verified assets; see the [runbook](docs/cached_dgcnn_baseline.md#pipeline-launcher). |
+| `DB_ROOT` **required** | Replace `/path/to/your/DB` with your absolute storage path. |
+| `TEST_AREA` | Held-out area `1`–`6`; default `5` gives a **204-room training pool / 68 held-out rooms**. |
+| `LABEL_PERCENT`, `SUBSET_SEED` | `25` or `100`; shared subset seed. Area 5 uses **51 or 204 labeled rooms**. Distillation uses the same pool in both cases. |
+| `GPU_ID` | One physical GPU; processes see it as `cuda:0`. |
+| `RUN_NAME` | A fresh experiment/fold name; outputs go under `DB_ROOT/pix2point-runs`. |
+| `WORK_ROOT`, `CUDA_HOME` | Dedicated environments/DITR checkout; CUDA 12.4 toolkit for fresh builds. |
+| `TRAIN_PYTHON`, `PREP_PYTHON`, input/cache paths | Optional overrides for prepared environments and assets. |
+| Seed, epochs, batch, points, workers | Optional shared settings. Default distillation budget is 64 × pool size; supervised budget is 64 × labeled-room count. Validation uses 20 blocks per held-out room. |
 
-`all` prepares the pinned checkouts and separate virtual environments, sets up DINOv2-S, generates or reuses the cache, then trains and evaluates. Existing verified caches and prepared interpreters are reused. When a new environment is needed, missing `uv` is installed into an isolated tools environment. The launcher stops on the first failure and preserves existing output directories. `pipeline.env` is ignored by Git and is sourced as trusted Bash assignments.
+`pipeline.env` is an ignored, trusted Bash file. Setup creates isolated environments, installs the pinned DITR dependencies and prepares pinned DINOv2-S weights. Preprocessing code is included in this checkout. Compatible existing assets are verified and reused; the launcher protects previous outputs and stops on errors.
 
-| Stage command | Runs |
+| Command | Runs |
 |---|---|
-| `all` | setup → cache → distill → fine-tune → scratch → evaluate both |
-| `setup` / `cache` | Prepare required software / generate or validate existing cache |
-| `train` | distill → fine-tune → scratch |
-| `distill` / `finetune` / `scratch` | One training stage |
-| `evaluate` | Full-room evaluation of fine-tune and scratch checkpoints |
+| `all` | setup → prepare → cache → split → distill → fine-tune → scratch → evaluate both |
+| `setup` / `prepare` / `cache` / `split` | Software/teacher setup, all 272 source rooms, teacher targets, or one fold manifest |
+| `train` | Distillation → fine-tuning → scratch |
+| `distill` / `finetune` / `scratch` | One training stage; add `--resume` for its existing launcher run |
+| `evaluate` | Full-point evaluation of both selected supervised checkpoints |
 
-Replace `all` with a stage name to run it separately. Add `--dry-run` to print commands without running stages. Resume one existing launcher run with, for example, `finetune --config pipeline.env --resume`; keep its original settings. [Details and manual commands](docs/cached_dgcnn_baseline.md#pipeline-launcher) are in the runbook.
+## Protocol and code
 
-## Pipeline and code
+The full preset holds out one complete area. Distillation uses verified targets from the other five; fine-tuning and scratch share the selected 25% or 100% labeled subset. As in the [Pointcept area-holdout protocol](https://github.com/Pointcept/Pointcept/blob/main/configs/s3dis/semseg-pt-v3m1-0-base.py), validation checkpoint selection and final full-point reporting use the same held-out area. Labeled rooms are selected by a fixed hash ranking and rounded up; `SUBSET_SEED` is independent of training `SEED`. Distillation uses only training rooms with verified targets; every room without same-room registered views is explicitly listed in the split. Other custom splits remain disjoint.
 
-**Geometry → DINOv2-S cache → masked cosine distillation → strict encoder transfer → supervised fine-tuning / scratch → full-room evaluation.** Points keep their original row IDs through projection and sampling. DINOv2 runs during cache generation; student training and inference use XYZRGB only.
+Shared targets use frozen **DINOv2-S**, 518×518 images, **0.2 m** depth tolerance, **bilinear sampling**, and **view averaging followed by L2 normalization**. Mixed target policies are rejected. Transfer uses `encoder_last.pth`; supervised checkpoints use the best validation mIoU. Final reports include every point and record the actual evaluation seed and fragment settings.
 
-The supplied split has **18 Area 3 training rooms and 5 validation rooms**. Generation produces 23 source rooms and 21 teacher caches. The two rooms without matching camera-room images, `hallway_5` and `storage_2`, are held out; neighboring-room images are not used. Evaluation reports mIoU, per-class IoU and accuracy over every room point. A [custom split](docs/cached_dgcnn_baseline.md#custom-room-splits) can use Areas 1–6 for supervised training and a smaller cached `distill_train` subset. Explicit test rooms stay separate from checkpoint-selection validation and write separate evaluation outputs.
+**Raw rows → camera/depth visibility → DINOv2-S cache → masked distillation → encoder transfer → fine-tuning/scratch → full-point metrics.** Area 5 combines `area_5a` and `area_5b` with the official camera correction. Original point IDs, raw files and vendor code are preserved.
 
 | Location | Purpose |
 |---|---|
-| `scripts/run_cached_pipeline.sh`, `configs/cached_dgcnn/pipeline.env.example` | Pipeline launcher and editable settings |
-| Separate pinned `aligned-data-generation` checkout | Geometry, frozen DINOv2-S features and verified cache generation |
-| `src/ditr_dgcnn/{cache,data}.py` | Target lookup by point ID, sampled blocks and complete room fragments |
-| `src/ditr_dgcnn/{model,trainer,checkpoint,runtime}.py` | Preserved DGCNN, original DITR lifecycle and encoder transfer |
-| `src/ditr_dgcnn/{metrics.py,_vendor/}`, `configs/cached_dgcnn/` | Metrics, source provenance, split and shared stage settings |
+| `src/aligned_data/` | Source preparation, camera geometry, frozen teacher and verified caches |
+| `src/ditr_dgcnn/{splits,protocol,metrics}.py` | Fold validation, split generation, full-point metrics and six-fold aggregation |
+| `src/ditr_dgcnn/{cache,data,model,trainer,checkpoint,runtime}.py` | Cached targets, preserved DGCNN and official DITR training lifecycle |
+| `scripts/run_cached_pipeline.sh`, `configs/cached_dgcnn/` | Launcher, editable presets and matched stage configs |
 
-Keep data, weights and run outputs outside Git. For earlier results, team details and deadlines, see the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).
+The original `pipeline.env.example` keeps the Area 3 configuration; use one epoch per stage for a short smoke test.
+
+See the [runbook](docs/cached_dgcnn_baseline.md#full-s3dis-protocol) for individual commands, six-fold aggregation, legacy Area 3/custom presets and recorded results. Data, weights and outputs stay outside Git. Earlier team work is in the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).

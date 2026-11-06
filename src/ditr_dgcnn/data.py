@@ -13,7 +13,8 @@ import torch
 from torch.utils.data import Dataset, get_worker_info
 
 from .cache import AlignedTeacherCache, sha256
-from .splits import load_split
+from .protocol import teacher_policy
+from .splits import validate_split
 from pointcept.datasets.builder import DATASETS
 
 from ._vendor.data.s3dis import CLASSES, Room, make_sample
@@ -37,11 +38,12 @@ def _positive_int(value, name):
     return value
 
 
-def _checked_rooms(rooms, split_path, split):
-    groups = {"train": "train_pool", "distill": "distill_train", "val": "val", "test": "test"}
+def _checked_rooms(rooms, split_path, split, *, manifest=None):
+    groups = {"train": "labeled_train", "distill": "distill_train", "val": "val", "test": "test"}
     if split not in groups:
         raise ValueError("split must be train, distill, val, or test")
-    manifest = load_split(_path(split_path))
+    raw_manifest = json.loads(_path(split_path).read_text()) if manifest is None else manifest
+    manifest = validate_split(raw_manifest)
     if not isinstance(rooms, (list, tuple)) or not rooms:
         raise ValueError("rooms must explicitly list at least one S3DIS room")
     if any(not isinstance(room, str) or not re.fullmatch(r"Area_[1-6]/[A-Za-z0-9][A-Za-z0-9_-]*", room)
@@ -53,6 +55,8 @@ def _checked_rooms(rooms, split_path, split):
     outside = set(rooms) - set(allowed)
     if outside:
         raise ValueError(f"Rooms are outside the {split} split: {sorted(outside)}")
+    if "protocol" in raw_manifest and set(rooms) != set(allowed):
+        raise ValueError(f"Area-holdout {split} rooms must match the complete declared split")
     return list(rooms)
 
 
@@ -127,7 +131,11 @@ class _RoomDataset(Dataset):
         self.room_cache_root = _path(room_cache_root)
         self.split_path = _path(split_path)
         self.split = split
-        self.room_ids = _checked_rooms(rooms, split_path, split)
+        manifest = json.loads(self.split_path.read_text())
+        self.room_ids = _checked_rooms(rooms, split_path, split, manifest=manifest)
+        self._sealed_protocol = manifest.get("protocol")
+        self._sealed_sources = manifest["source_rooms"] if self._sealed_protocol is not None else None
+        self._sealed_teacher_index = None
         self.rooms = self.room_ids
         self.data_list = self.room_ids
         self._pid = None
@@ -155,7 +163,8 @@ class _RoomDataset(Dataset):
         if room_id in self._loaded:
             return self._loaded[room_id]
         path = self._room_path(room_id)
-        metadata = json.loads((path / "metadata.json").read_text())
+        metadata_bytes = (path / "metadata.json").read_bytes()
+        metadata = json.loads(metadata_bytes)
         n = metadata.get("num_points")
         if type(n) is not int or n < 1 or n > np.iinfo(np.int32).max:
             raise ValueError("Source num_points must be a positive int32-sized integer")
@@ -164,11 +173,22 @@ class _RoomDataset(Dataset):
         expected = metadata.get("cache_sha256")
         if not isinstance(expected, dict) or set(expected) != set(_ARRAYS):
             raise ValueError(f"Missing source room SHA256 metadata: {room_id}")
+        if self._sealed_sources is not None:
+            sealed = self._sealed_sources[room_id]
+            if (hashlib.sha256(metadata_bytes).hexdigest() != sealed["metadata_sha256"]
+                    or n != sealed["num_points"] or expected != sealed["cache_sha256"]):
+                raise ValueError(f"Source room differs from the sealed protocol: {room_id}")
         if getattr(self, "phase", None) == "distill":
+            if (self._sealed_teacher_index is not None
+                    and sha256(self._sealed_teacher_index) != self._sealed_protocol["teacher_index_sha256"]):
+                raise ValueError("Teacher index differs from the sealed protocol")
             root = self.teacher_roots[room_id]
             if not _verified_teacher(root, room_id, self._teacher_records.get(room_id)):
                 raise ValueError(f"Teacher cache is no longer verified: {room_id}")
             teacher = AlignedTeacherCache(root, room_cache=path)
+            if (self._sealed_protocol is not None
+                    and teacher_policy(teacher.metadata) != self._sealed_protocol["teacher_policy"]):
+                raise ValueError(f"Teacher policy differs from the sealed protocol: {room_id}")
             teacher.validate_artifacts()
             if teacher.metadata["source_room_sha256"] != expected:
                 raise ValueError("Teacher source digests differ from source room metadata")
@@ -230,6 +250,13 @@ class CachedS3DISBlocks(_RoomDataset):
         if phase == "distill":
             if teacher_index is None and teacher_roots is None:
                 raise ValueError("Distillation requires teacher_index or teacher_roots")
+            if self._sealed_protocol is not None:
+                if teacher_index is None or teacher_roots is not None:
+                    raise ValueError("Area-holdout distillation requires its sealed teacher_index without overrides")
+                self._sealed_teacher_index = _path(teacher_index)
+                if sha256(self._sealed_teacher_index) != self._sealed_protocol["teacher_index_sha256"]:
+                    raise ValueError("Teacher index differs from the sealed protocol")
+                teacher_index = self._sealed_teacher_index
             paths, records, unavailable = _teacher_mapping(teacher_index, teacher_roots)
             included = []
             for room_id in self.room_ids:
@@ -244,6 +271,10 @@ class CachedS3DISBlocks(_RoomDataset):
                     continue
                 if room_id not in paths or not _verified_teacher(paths[room_id], room_id, records.get(room_id)):
                     raise ValueError(f"Requested training room has missing or unverified teacher targets: {room_id}")
+                if self._sealed_protocol is not None:
+                    metadata = json.loads((paths[room_id] / "metadata.json").read_text())
+                    if teacher_policy(metadata) != self._sealed_protocol["teacher_policy"]:
+                        raise ValueError(f"Teacher policy differs from the sealed protocol: {room_id}")
                 included.append(room_id)
                 self.teacher_roots[room_id] = paths[room_id]
                 if room_id in records:

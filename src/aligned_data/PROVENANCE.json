@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/meltemsahinozkoc/pix2point",
+  "imported_revision": "2bcba889f35553b06411276459e96e8fe4971857",
+  "imported_package": "src/aligned_data",
+  "local_extensions": "Full S3DIS inventory/CLI, registered area mapping, raw-coordinate Area5b correction, exact guarded derived-input repairs",
+  "upstream_ditr": "_vendor/ditr/SOURCES.json",
+  "repair_evidence": "cached-dgcnn-fulltrain-20261030/config/derived_input_repairs.json",
+  "validation_limit": "Only Area3 registered real inputs are locally available; full-area regression fixtures are synthetic."
+}

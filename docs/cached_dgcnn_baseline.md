@@ -2,6 +2,106 @@
 
 This framework runs **cached distillation → encoder transfer → supervised fine-tuning → full-room evaluation**, plus a matched supervised **scratch** control. It uses the precomputed dense DINOv2-S targets and Meltem's preserved DGCNN. Student training never loads images or runs the teacher. Main's existing `src/distillation` implementation remains available; this adapter provides a separate route through the original DINO in the Room training framework.
 
+## Full S3DIS protocol
+
+The recommended preset is `configs/cached_dgcnn/full_s3dis.env.example`. It prepares all **272 source rooms** (Areas 1–6: 44/40/23/49/68/48), validates a complete teacher index and creates one explicit area-holdout fold. `TEST_AREA=5` uses a **204-room non-Area-5 training pool** and all **68 Area-5 rooms** for validation and full-point testing. Change `TEST_AREA` to select another fold and use a fresh `RUN_NAME`; no command automatically runs six training jobs.
+
+This declared benchmark intentionally uses the held-out area for both checkpoint selection and final reporting, following the [official Pointcept configuration](https://github.com/Pointcept/Pointcept/blob/main/configs/s3dis/semseg-pt-v3m1-0-base.py). Only a complete validated `s3dis-area-holdout` manifest permits that alias. Legacy/custom manifests still require disjoint train/validation/test lists. The default source sampler, model, losses and teacher aggregation are unchanged. Full-preset defaults are 4,096 points/block, batch 8, four workers, 47 distillation epochs and 70 supervised epochs. Distillation uses 64 times the full training-pool size per epoch; supervised training uses 64 times the labeled-room count; fixed validation uses 20 blocks per held-out room. At 100% labels, Area 5 uses 13,056 training / 1,360 validation blocks. At 25%, supervised training uses 3,264 blocks while distillation stays at 13,056. Explicit `SAMPLES_PER_EPOCH`/`VAL_SAMPLES` overrides use fixed counts; fine-tuning and scratch receive identical overrides.
+
+### Label budget and shared settings
+
+Set `LABEL_PERCENT=25` or `100` and keep `SUBSET_SEED` fixed across teammates. The manifest records the exact labeled rooms selected by a stable hash ranking, rounding up. Area 5 gives 51/204 labeled rooms. Training `SEED` does not change this subset. `train_pool` and `distill_train` remain unchanged, and both fine-tuning and scratch use `labeled_train`. Rooms without registered views can still be labeled training rooms.
+
+| Shared choice | Baseline |
+|---|---|
+| Teacher | Frozen DINOv2-S, pinned code and recorded weights SHA256 |
+| Image / visibility | 518×518, 14×14 patches, depth tolerance 0.2 m |
+| Point targets | Bilinear sampling; average visible-view features, then L2-normalize |
+| Transfer / supervised checkpoint | Last distilled encoder / best validation-block mIoU |
+| Final evaluation | All original points once; seed, fragment size and block size recorded and checked |
+
+Split and default run paths include label percentage and subset seed. To reuse a pretrained encoder, change `LABEL_PERCENT`, set `DISTILLED_ENCODER` to its `distill/model/encoder_last.pth`, create the new split, then run `finetune`, `scratch`, and `evaluate`. The matching `pipeline-settings.json` must stay beside the encoder's `model` directory. No cache regeneration is needed. Different folds or pretraining targets cannot reuse that encoder as a matched baseline.
+
+New full manifests use protocol v2; regenerate an old unpublished v1 split with `split` into the new default path. Existing custom Area 3 splits and cache files remain usable. For a short Area 3 smoke test, copy `pipeline.env.example` and set `DISTILL_EPOCHS=1`, `SUPERVISED_EPOCHS=1`, `SAMPLES_PER_EPOCH=16`, and `VAL_SAMPLES=5`.
+
+### Inputs and extraction
+
+Obtain raw `Stanford3dDataset_v1.2.zip` from the [S3DIS mirror](https://cvg-data.inf.ethz.ch/s3dis/) and all seven no_xyz portions from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). The registered folders are `area_1`, `area_2`, `area_3`, `area_4`, `area_5a`, `area_5b`, `area_6`; every folder needs paired `data/rgb`, `data/depth` and `data/pose` files. The no_xyz archives supply RGB, depth and poses; XYZRGB points come from S3DIS. No neighboring-room images are selected. Inspect archive member paths before extraction; use the filenames supplied by the download portal:
+
+```bash
+export DB_ROOT=/path/to/your/DB
+export DOWNLOAD_ROOT=/path/to/your/downloads
+unzip -l "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" | head -20
+mkdir -p "$DB_ROOT/S3DIS" "$DB_ROOT/Stanford2D3DS"
+unzip "$DOWNLOAD_ROOT/Stanford3dDataset_v1.2.zip" -d "$DB_ROOT/S3DIS"
+# Repeat for each registered-area archive, setting its actual filename:
+REGISTERED_ARCHIVE="$DOWNLOAD_ROOT/area_3_no_xyz.tar"
+tar -tf "$REGISTERED_ARCHIVE" | head -20
+tar -xf "$REGISTERED_ARCHIVE" -C "$DB_ROOT/Stanford2D3DS"
+```
+
+If an archive has an extra outer directory, arrange its extracted dataset folder to match the README layout. `S3DIS_RAW_ROOT` and `REGISTERED_ROOT` can instead point to existing extractions on different disks. `REGISTERED_ROOT` is the parent of all seven area folders. The raw originals are never rewritten. Two known S3DIS defects are accepted only after exact hash/position checks: the embedded byte in Area 5 `office_19/ceiling_1.txt`, and the byte-identical duplicate `office_36/wall_3 (1).txt`. Source metadata records the derived repair or duplicate exclusion; all other malformed inputs fail.
+
+### Run and reuse
+
+```bash
+cp configs/cached_dgcnn/full_s3dis.env.example pipeline.env
+# Set DB_ROOT, GPU_ID and other selected values in this trusted Bash file.
+bash scripts/run_cached_pipeline.sh all --config pipeline.env --dry-run
+bash scripts/run_cached_pipeline.sh all --config pipeline.env
+```
+
+`all` runs `setup → prepare → cache → split → distill → finetune → scratch → evaluate`. Individual stages use the same command with a different stage name. `prepare` and `split` need no GPU; raw source preparation uses `PREP_PYTHON`, while split generation uses the standard-library launcher Python. The `cache` stage requires all source arrays first. Setup uses this checkout's integrated preprocessing package, isolated environments, the exact DITR pin below, and frozen pinned official DINOv2-S. It does not download datasets or install system CUDA/drivers. Existing `TRAIN_PYTHON`, `PREP_PYTHON` and `DITR_ROOT` may be reused; the full preset does not use `PREP_ROOT` or clone a second preprocessing branch.
+
+| Default path | Contents |
+|---|---|
+| `DB_ROOT/pix2point/room_arrays/Area_N/<room>` | All source arrays and source/repair metadata |
+| `DB_ROOT/pix2point/teacher/full/Area_N/<room>` | Dense teacher cache for each room with registered views |
+| `DB_ROOT/pix2point/teacher/full/index.json` | Complete 272-room index, including explicit no-view reasons |
+| `DB_ROOT/pix2point/splits/areaN-labelP-subsetS.json` | Generated fold, source receipts and distillation exclusions |
+| `DB_ROOT/pix2point-runs/RUN_NAME` | Three training stages and separate evaluation outputs |
+| `WORK_ROOT/envs`, `WORK_ROOT/src/ditr`, `DB_ROOT/torch_hub` | Isolated environments, pinned DITR and teacher weights |
+
+These source/cache/split/run paths are overridable in the preset. Existing source layouts under `room_arrays/rooms/Area_N/<room>` are also accepted. Compatible completed outputs are reused; conflicting outputs are preserved and rejected. A supplied full index must include every source room and valid metadata/verification receipts. `cache` checks actual source/target file hashes; training readers also check bytes. Split creation verifies metadata identities, expected counts and file existence; it does not repeat the full array-byte scan. A 23-room historical Area 3 index remains usable with the legacy preset; it is not a full-dataset index.
+
+Every `NO_REGISTERED_VIEWS` training-room exclusion is written to the generated manifest. Fine-tuning and scratch use `labeled_train`, selected independently of teacher availability. Unknown, missing or unverified index entries fail. Same-room view selection uses both Area 5 subtrees; Area 5b receives the exact upstream extrinsic correction while raw XYZ stays unrotated. Input checks validate all room names, seven subtrees and observed RGB/depth/pose pairing. Detecting an entirely absent triplet additionally requires an authoritative release view inventory. Real-data checks cover source loading and DGCNN forward/backward across all six Areas, plus Area 3 cached distillation. Full-area cache generation is in progress; end-to-end benchmark validation is still pending.
+
+Use `finetune --config pipeline.env --resume` to resume one launcher stage without changing its split/settings. New benchmark fine-tuning requires its encoder's distillation receipt; checkpoint evaluation carries method, distillation/supervised configuration, split and checkpoint identities. Fine-tuning resume/evaluation can use recorded lineage after the original encoder file is no longer present. Custom/manual legacy runs retain their existing CLI behavior.
+
+### Full-point evaluation and six-fold aggregation
+
+The full preset uses `EVAL_SPLIT=test` and writes `evaluate-finetune-test` / `evaluate-scratch-test`. Explicit `EVAL_SPLIT=val` keeps separate `evaluate-finetune` / `evaluate-scratch` directories. Training always selects checkpoints with validation blocks. Each reported full-room prediction covers every original point exactly once.
+
+After separately training and evaluating all six folds, aggregate one method at a time. Set the paths to the six completed reports:
+
+```bash
+PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" python3.11 -m ditr_dgcnn.protocol aggregate \
+  --metrics /path/to/fold1/evaluate-scratch-test/metrics.json \
+            /path/to/fold2/evaluate-scratch-test/metrics.json \
+            /path/to/fold3/evaluate-scratch-test/metrics.json \
+            /path/to/fold4/evaluate-scratch-test/metrics.json \
+            /path/to/fold5/evaluate-scratch-test/metrics.json \
+            /path/to/fold6/evaluate-scratch-test/metrics.json \
+  --output /path/to/your/DB/pix2point-runs/scratch-sixfold.json
+```
+
+Aggregation requires exactly areas 1–6, complete point coverage, matching class/data/training/evaluation identities, label budget and subset seed, and the same method. It rejects duplicate/missing/wrong folds and mixed fine-tune/scratch reports. Paths and physical GPU IDs may differ across servers. Per-room block policies normalize fold-dependent effective counts; worker/seed/model/training settings remain checked. Metrics use pooled confusion counts, with separately named mean-fold metrics, as in [Pointcept's aggregation](https://github.com/Pointcept/Pointcept/blob/main/tools/test_s3dis_6fold.py). This command performs no training.
+
+### Recorded results
+
+The completed development run used **162 train / 42 validation / 68 Area 5 test / 18 distillation rooms**, with 47/70 epochs. Full-point verification passed for every evaluation room:
+
+| Method | Full-room validation mIoU | Full-room Area 5 test mIoU |
+|---|---:|---:|
+| Scratch | 62.03177% | 44.65482% |
+| Distillation + fine-tuning | 61.26634% | 44.23644% |
+
+These are the earlier development protocol's results. They differ from sampled-block scores used for checkpoint selection. The new 204/68 and six-fold benchmarks have not run.
+
+## Legacy Area 3 and manual workflow
+
+The remaining sections document `pipeline.env.example` (custom/legacy mode), the unchanged 18/5 preset and manual component commands. They remain available alongside the recommended full preset.
+
 ## What is reused
 
 | Component | Source |
