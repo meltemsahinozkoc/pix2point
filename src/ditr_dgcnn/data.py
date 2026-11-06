@@ -38,10 +38,11 @@ def _positive_int(value, name):
 
 
 def _checked_rooms(rooms, split_path, split):
-    groups = {"train": "train_pool", "distill": "distill_train", "val": "val", "test": "test"}
+    manifest = load_split(_path(split_path))
+    groups = {"train": "labeled_train" if "labeled_train" in manifest else "train_pool",
+              "distill": "distill_train", "val": "val", "test": "test", "diagnostic": "train_pool"}
     if split not in groups:
         raise ValueError("split must be train, distill, val, or test")
-    manifest = load_split(_path(split_path))
     if not isinstance(rooms, (list, tuple)) or not rooms:
         raise ValueError("rooms must explicitly list at least one S3DIS room")
     if any(not isinstance(room, str) or not re.fullmatch(r"Area_[1-6]/[A-Za-z0-9][A-Za-z0-9_-]*", room)
@@ -49,10 +50,14 @@ def _checked_rooms(rooms, split_path, split):
         raise ValueError("Only explicit Area_1..Area_6/room_name IDs are supported")
     if len(set(rooms)) != len(rooms):
         raise ValueError("rooms must not contain duplicates")
+    if split == "diagnostic" and list(rooms) != ["Area_1/office_10"]:
+        raise ValueError("Diagnostic inference is fixed to Area_1/office_10")
     allowed = manifest[groups[split]]
     outside = set(rooms) - set(allowed)
     if outside:
         raise ValueError(f"Rooms are outside the {split} split: {sorted(outside)}")
+    if manifest.get("protocol") == "s3dis_area5_reference" and split != "diagnostic" and set(rooms) != set(allowed):
+        raise ValueError(f"Reference {split} requires complete declared membership")
     return list(rooms)
 
 
@@ -138,11 +143,12 @@ class _RoomDataset(Dataset):
     def _reset_process(self):
         if self._pid != os.getpid():
             self._loaded, self._teachers, self._rng = {}, {}, None
+            self._geometry = {}
             self._pid = os.getpid()
 
     def __getstate__(self):
         state = self.__dict__.copy()
-        state.update(_loaded={}, _teachers={}, _rng=None, _pid=None)
+        state.update(_loaded={}, _teachers={}, _geometry={}, _rng=None, _pid=None)
         return state
 
     def _room_path(self, room_id):
@@ -164,7 +170,7 @@ class _RoomDataset(Dataset):
         expected = metadata.get("cache_sha256")
         if not isinstance(expected, dict) or set(expected) != set(_ARRAYS):
             raise ValueError(f"Missing source room SHA256 metadata: {room_id}")
-        if getattr(self, "phase", None) == "distill":
+        if getattr(self, "phase", None) == "distill" and self.use_teacher:
             root = self.teacher_roots[room_id]
             if not _verified_teacher(root, room_id, self._teacher_records.get(room_id)):
                 raise ValueError(f"Teacher cache is no longer verified: {room_id}")
@@ -207,10 +213,20 @@ class CachedS3DISBlocks(_RoomDataset):
     def __init__(self, room_cache_root, rooms, split_path, phase="distill", npoints=1024,
                  samples_per_epoch=256, teacher_index=None, teacher_roots=None,
                  seed=0, loop=1, block_size=1.5, voxel_size=.02, transform=None,
-                 allow_missing_teacher_rooms=False):
+                 allow_missing_teacher_rooms=False, use_teacher=True, geometry_root=None, normal_settings=None, deterministic_epoch=False, drop_pretrain_labels=False):
         if phase not in ("distill", "finetune", "val"):
             raise ValueError("phase must be distill, finetune, or val")
+        self.deterministic_epoch = deterministic_epoch
+        self._epoch = torch.zeros(1,dtype=torch.int64)
+        if deterministic_epoch:
+            self._epoch.share_memory_()
+        self.drop_pretrain_labels = drop_pretrain_labels
         self.phase = phase
+        self.use_teacher = use_teacher
+        self.geometry_root = _path(geometry_root) if geometry_root else None
+        from .geometry import NormalSettings
+        self.normal_settings = NormalSettings(**(normal_settings or {}))
+        self._geometry = {}
         split = {"distill": "distill", "finetune": "train", "val": "val"}[phase]
         self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
         self.requested_rooms = list(self.room_ids)
@@ -227,7 +243,9 @@ class CachedS3DISBlocks(_RoomDataset):
             raise ValueError("allow_missing_teacher_rooms must be a bool")
         self.excluded_rooms = []
         self.teacher_roots, self._teacher_records = {}, {}
-        if phase == "distill":
+        if phase == "distill" and allow_missing_teacher_rooms and load_split(_path(split_path)).get("protocol") == "s3dis_area5_reference":
+            raise ValueError("Reference membership cannot shrink on missing teacher rooms")
+        if phase == "distill" and use_teacher:
             if teacher_index is None and teacher_roots is None:
                 raise ValueError("Distillation requires teacher_index or teacher_roots")
             paths, records, unavailable = _teacher_mapping(teacher_index, teacher_roots)
@@ -262,8 +280,13 @@ class CachedS3DISBlocks(_RoomDataset):
     def __len__(self):
         return self.samples_per_epoch * self.loop
 
+    def set_epoch(self, epoch):
+        self._epoch[0] = epoch
+
     def _sample_seed(self, index):
         self._reset_process()
+        if self.deterministic_epoch:
+            return int(np.random.SeedSequence([self.seed, int(self._epoch[0]), index]).generate_state(1)[0])
         if self.phase == "val":
             return int(np.random.SeedSequence([self.seed, index]).generate_state(1)[0])
         if self._rng is None:
@@ -285,10 +308,21 @@ class CachedS3DISBlocks(_RoomDataset):
                       segment=torch.from_numpy(np.asarray(segment, dtype=np.int64)),
                       point_ids=torch.from_numpy(ids), offset=torch.tensor([len(ids)], dtype=torch.int64),
                       room_id=room_id)
-        if self.phase == "distill":
+        if self.phase == "distill" and self.use_teacher:
             targets = self._teachers[room_id].gather(ids)
             result["teacher_features"] = torch.from_numpy(targets["teacher_features"])
             result["valid_mask"] = torch.from_numpy(targets["valid_mask"])
+        if self.phase == "distill":
+            if self.drop_pretrain_labels:
+                result.pop("segment")
+            if self.geometry_root:
+                from .geometry import GeometryCache
+                if room_id not in self._geometry:
+                    cache = GeometryCache(self.geometry_root / room_id, self._room_path(room_id), room_id, self.normal_settings)
+                    if cache.metadata["valid_points"] == 0:
+                        raise ValueError(f"Entirely invalid requested geometry objective: {room_id}")
+                    self._geometry[room_id] = cache
+                result.update({key: torch.from_numpy(value) for key,value in self._geometry[room_id].gather(ids).items()})
         return result
 
 
@@ -299,7 +333,7 @@ class S3DISRoomFragments(_RoomDataset):
     def __init__(self, room_cache_root, rooms, split_path, max_points=2048,
                  block_size=1.5, smoke_max_points=None, transform=None, loop=1, seed=0,
                  split="val"):
-        if split not in ("val", "test"):
+        if split not in ("val", "test", "diagnostic"):
             raise ValueError("Room fragment split must be val or test")
         self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
         self.max_points = _positive_int(max_points, "max_points")

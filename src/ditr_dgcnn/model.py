@@ -30,29 +30,52 @@ def _batch_input(data, k, training):
 class CachedDGCNNDistiller(nn.Module):
     is_distillation = True
 
-    def __init__(self, in_channels=6, k=20, emb_dims=1024, teacher_dim=384, criteria=None):
+    def __init__(self, in_channels=6, k=20, emb_dims=1024, teacher_dim=384, criteria=None,
+                 dino_weight=1., geometry_weight=0., backbone="dgcnn"):
         super().__init__()
+        from .objectives import weights
+        self.objective_weights = weights(dino_weight, geometry_weight)
         if in_channels != 6 or teacher_dim != 384:
-            raise ValueError("Dense cache baseline requires 6 input channels and 384 teacher dimensions")
-        self.student = DGCNNDistill(in_channels, k, emb_dims, teacher_dim)
+            raise ValueError("Require XYZRGB and 384 teacher dimensions")
+        if backbone == "dgcnn":
+            self.student = DGCNNDistill(in_channels, k, emb_dims, teacher_dim)
+        elif backbone == "ptv3":
+            from .ptv3 import PTv3Student
+            self.student = PTv3Student()
+        else:
+            raise ValueError("Unknown backbone")
+        # Fork only the auxiliary head RNG: matched encoder/projector and next RNG draw.
+        if geometry_weight > 0:
+            with torch.random.fork_rng(devices=[]):
+                self.normal_head = nn.Conv1d(256, 3, 1)
         self.criteria = build_criteria(criteria if criteria is not None else [dict(type="CosineLoss")])
         self.k = k
 
     def forward(self, data):
+        from .objectives import supervision_counts, normal_loss
+        counts = supervision_counts(data, self.objective_weights)
         x, n = _batch_input(data, self.k, self.training)
-        target, valid = data["teacher_features"], data["valid_mask"]
-        if target.shape != (len(data["feat"]), 384) or valid.shape != (len(target),) or valid.dtype != torch.bool:
-            raise ValueError("teacher_features must be (sumN,384), valid_mask must be (sumN,) bool")
-        prediction = self.student(x)[:, :, :n].transpose(1, 2).reshape(-1, 384)
-        count = valid.sum()
-        if int(count) == 0:
-            loss = prediction.sum() * 0.0
-        else:
-            selected_target = target[valid].float()
-            if not torch.isfinite(selected_target).all():
+        embedding = self.student.encoder(x)
+        result = {}
+        losses = []
+        if self.objective_weights["valid_mask"] > 0:
+            prediction = self.student.projector(embedding)[:, :, :n].transpose(1, 2).reshape(-1,384)
+            target, valid = data["teacher_features"], data["valid_mask"]
+            if target.shape != prediction.shape:
+                raise ValueError("teacher_features must be (sumN,384)")
+            if not torch.isfinite(target[valid]).all():
                 raise ValueError("Valid teacher targets contain nonfinite values")
-            loss = self.criteria(prediction[valid].float(), selected_target)
-        return {"loss": loss, "valid_points": count.detach().float()}
+            loss = self.criteria(prediction[valid].float(), target[valid].float()) if counts["valid_mask"] else prediction.sum()*0
+            result["dino_loss"] = loss
+            losses.append(self.objective_weights["valid_mask"] * loss)
+        if self.objective_weights["normal_valid"] > 0:
+            prediction = self.normal_head(embedding)[:, :, :n].transpose(1,2).reshape(-1,3)
+            loss = normal_loss(prediction, data["normals"], data["normal_valid"])
+            result["geometry_loss"] = loss
+            losses.append(self.objective_weights["normal_valid"] * loss)
+        result.update(loss=sum(losses), valid_points=embedding.new_tensor(counts.get("valid_mask",0)),
+                      normal_points=embedding.new_tensor(counts.get("normal_valid",0)))
+        return result
 
 
 @MODELS.register_module()
@@ -60,11 +83,17 @@ class CachedDGCNNSegmentor(nn.Module):
     is_distillation = False
 
     def __init__(self, in_channels=6, num_classes=13, k=20, emb_dims=1024,
-                 dropout=0.5, criteria=None, ignore_index=-1):
+                 dropout=0.5, criteria=None, ignore_index=-1, backbone="dgcnn"):
         super().__init__()
         if in_channels != 6 or num_classes != 13:
             raise ValueError("S3DIS baseline requires 6 input channels and 13 classes")
-        self.student = DGCNNSeg(in_channels, num_classes, k, emb_dims, dropout)
+        if backbone == "dgcnn":
+            self.student = DGCNNSeg(in_channels, num_classes, k, emb_dims, dropout)
+        elif backbone == "ptv3":
+            from .ptv3 import PTv3Student
+            self.student = PTv3Student(segmentation=True, dropout=dropout)
+        else:
+            raise ValueError("Unknown backbone")
         self.criteria = build_criteria(criteria if criteria is not None else [dict(type="CrossEntropyLoss", ignore_index=ignore_index)])
         self.k, self.ignore_index = k, ignore_index
 

@@ -2,6 +2,19 @@
 
 Distil frozen **DINOv2-S** features into a lightweight **DGCNN** for 3D semantic segmentation. This framework combines the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed teacher cache and Meltem's DGCNN.
 
+## Final geometry study
+
+`configs/final/study.json` declares scratch, DINO-only, geometry-only and joint DGCNN conditions with fixed 25%/100% labeled subsets. The Area-5 profile uses the same benchmark membership for validation-based checkpoint selection and subsequent evaluation. Student inputs are XYZRGB, with normals used as auxiliary targets.
+
+Inspect the planned jobs and resolved configuration from the repository root.
+
+```bash
+PYTHONPATH="$PWD/src" python -m ditr_dgcnn.final plan
+PYTHONPATH="$PWD/src" python -m ditr_dgcnn.final pretrain --dry-run
+```
+
+Execution paths require `--execute`. Final benchmark evaluation also requires `--confirm-benchmark`. The launcher below uses its existing Area-3 default.
+
 ## 1. Install the data
 
 Download **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and **`area_3_no_xyz.tar`** from [Stanford2D3DS / Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf). Use original S3DIS coordinates, not `Aligned_Version`. Redivis may require login/access approval. Keep all 23 Area 3 rooms:
