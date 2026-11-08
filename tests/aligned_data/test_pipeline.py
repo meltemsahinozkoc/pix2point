@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import weakref
 
 import numpy as np
 from PIL import Image
@@ -13,6 +14,7 @@ import torch
 
 from aligned_data import AlignedTeacherCache
 from aligned_data.config import load_config, sha256, validate_config
+from aligned_data.geometry import project_visible
 from aligned_data.pipeline import build, build_features, build_geometry
 from aligned_data.verify import verify_cache
 
@@ -77,6 +79,65 @@ class PipelineTests(unittest.TestCase):
         np.testing.assert_array_equal(gathered["valid_mask"], [False, True, True])
         np.testing.assert_array_equal(gathered["view_counts"], [0, 2, 2])
 
+
+    def test_cuda_projector_is_reused_per_room_and_released_before_features(self):
+        events, references = [], []
+
+        class FakeProjector:
+            def __init__(self, xyz, device):
+                events.append(("init", device))
+                references.append(weakref.ref(self))
+                self.xyz = xyz
+                self.fallback_count = 0
+
+            def project_visible(self, rt, k, depth, tolerance):
+                events.append("view")
+                self.fallback_count += 1
+                return project_visible(self.xyz, rt, k, depth, tolerance)
+
+        def load_teacher(config):
+            self.assertEqual(len(references), 1)
+            self.assertIsNone(references[0]())
+            return object()
+
+        with patch("torch.cuda.is_available", return_value=True), \
+                patch("torch.cuda.device_count", return_value=2), \
+                patch("aligned_data.geometry_cuda.CudaRoomProjector", FakeProjector), \
+                patch("aligned_data.pipeline.load_teacher", load_teacher), \
+                patch("aligned_data.pipeline.project_visible", side_effect=AssertionError("CPU dispatch")), \
+                patch("builtins.print") as progress:
+            metadata = build(dict(self.scene, geometry_device="cuda:1"))
+        self.assertEqual(json.loads(progress.call_args_list[0].args[0]), dict(
+            stage="geometry_start", room_id=self.scene["room_id"], geometry_device="cuda:1", total=2))
+        self.assertEqual(events, [("init", "cuda:1"), "view", "view"])
+        self.assertEqual(metadata["valid_points"], 4)
+        geometry = json.loads((Path(self.scene["output_root"]) / "geometry.json").read_text())
+        self.assertEqual(geometry["cpu_fallback_views"], 2)
+        self.assertEqual(geometry["config"]["geometry_device"], "cuda:1")
+        self.assertEqual(build(self.scene), metadata)
+
+    def test_cpu_cache_reuses_under_cuda_request_without_loading_projector(self):
+        metadata = build(self.scene)
+        output = Path(self.scene["output_root"])
+        before = {p.relative_to(output): (sha256(p), p.stat().st_mtime_ns)
+                  for p in output.rglob("*") if p.is_file()}
+        with patch("torch.cuda.is_available", side_effect=AssertionError("CUDA check")), \
+                patch("aligned_data.geometry_cuda.CudaRoomProjector", side_effect=AssertionError("CUDA allocation")):
+            self.assertEqual(build(dict(self.scene, geometry_device="cuda:1")), metadata)
+        after = {p.relative_to(output): (sha256(p), p.stat().st_mtime_ns)
+                 for p in output.rglob("*") if p.is_file()}
+        self.assertEqual(after, before)
+        self.assertNotIn("geometry_device", metadata["config"])
+        geometry = json.loads((output / "geometry.json").read_text())
+        self.assertNotIn("cpu_fallback_views", geometry)
+
+    def test_cuda_allocation_failure_leaves_no_geometry_output(self):
+        with patch("torch.cuda.is_available", return_value=True), \
+                patch("torch.cuda.device_count", return_value=1), \
+                patch("aligned_data.geometry_cuda.CudaRoomProjector", side_effect=RuntimeError("allocation failed")):
+            with self.assertRaisesRegex(RuntimeError, "allocation failed"):
+                build_geometry(dict(self.scene, geometry_device="cuda:0"))
+        self.assertFalse(Path(self.scene["output_root"]).exists())
 
     def test_features_requires_completed_geometry(self):
         scene = self.scene

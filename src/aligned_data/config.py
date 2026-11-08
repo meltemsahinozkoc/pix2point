@@ -37,6 +37,18 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def validate_geometry_device(device, *, check_available=False):
+    if not isinstance(device, str) or not re.fullmatch(r"cpu|cuda(?::(?:0|[1-9][0-9]*))?", device):
+        raise ValueError("geometry_device must be cpu, cuda or cuda:N")
+    if check_available and device != "cpu":
+        import torch
+        if not torch.cuda.is_available():
+            raise ValueError("geometry_device requests CUDA, but CUDA is unavailable")
+        if ":" in device and int(device.split(":")[1]) >= torch.cuda.device_count():
+            raise ValueError(f"geometry_device index is unavailable: {device}")
+    return device
+
+
 def validate_config(config, base=None):
     """Resolve paths relative to the config file, or cwd for a Python dict."""
     config = {**DEFAULTS, **config}
@@ -73,6 +85,8 @@ def validate_config(config, base=None):
         raise ValueError("Use float16 storage and mean-then-L2 aggregation")
     if not isinstance(config["device"], str) or not config["device"]:
         raise ValueError("device must be a PyTorch device string")
+    # Keep absent CPU defaults out of legacy configuration receipts.
+    validate_geometry_device(config.get("geometry_device", "cpu"))
     output = Path(config["output_root"])
     for name in ("room_cache", "registered_root", "torch_hub"):
         source = Path(config[name])

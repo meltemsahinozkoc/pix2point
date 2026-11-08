@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from ditr_dgcnn.splits import S3DIS_INVENTORY_SHA256, S3DIS_ROOMS, validate_room_inventory
-from .config import sha256, validate_config, write_json
+from .config import sha256, validate_config, validate_geometry_device, write_json
 from .registered import AREA_MAPPING, _VIEW, subtree_views
 from .rooms import _validate_existing, annotation_source, prepare_room
 
@@ -102,7 +102,8 @@ def _existing_index(path, inputs, observed):
     return previous
 
 
-def cache_all(raw_root, registered_root, room_cache_root, output_root, torch_hub, *, device='cuda:0'):
+def cache_all(raw_root, registered_root, room_cache_root, output_root, torch_hub, *,
+              device='cuda:0', geometry_device='cpu'):
     """Validate all inputs, reuse compatible caches, publish one complete index.
 
     Source arrays must already exist: this command verifies them read-only.
@@ -110,6 +111,7 @@ def cache_all(raw_root, registered_root, room_cache_root, output_root, torch_hub
     """
     from .batch import _output_lock, _verified_report
     from .pipeline import build
+    validate_geometry_device(geometry_device, check_available=True)
     raw, registered, sources, output, hub = [Path(value).expanduser().resolve()
         for value in (raw_root, registered_root, room_cache_root, output_root, torch_hub)]
     _separate_output(output, raw, registered, sources, hub)
@@ -154,6 +156,8 @@ def cache_all(raw_root, registered_root, room_cache_root, output_root, torch_hub
                 registered_for_room = registered if area == 'Area_5' else registered / AREA_MAPPING[area][0]
                 config = validate_config(dict(room_id=room_id, room_cache=str(source),
                     registered_root=str(registered_for_room), output_root=str(target), torch_hub=str(hub), device=device))
+                if geometry_device != 'cpu':
+                    config['geometry_device'] = geometry_device
                 metadata = build(config)
                 result = _verified_report(target, source)
                 if (metadata.get('room_id') != room_id or result.get('room_id') != room_id

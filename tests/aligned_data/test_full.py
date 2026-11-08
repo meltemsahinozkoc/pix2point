@@ -132,6 +132,18 @@ class FullTests(unittest.TestCase):
                 self.generate()
         self.assertFalse((self.output/'index.json').exists())
 
+    def test_geometry_device_reaches_room_builder_without_changing_teacher_device(self):
+        prepare_all(self.raw, self.sources)
+        with patch('torch.cuda.is_available', return_value=True), \
+                patch('torch.cuda.device_count', return_value=2), \
+                patch('aligned_data.pipeline.build', side_effect=RuntimeError('stop before teacher')) as build:
+            with self.assertRaisesRegex(RuntimeError, 'stop before teacher'):
+                cache_all(self.raw, self.registered, self.sources, self.output, self.hub,
+                          device='cpu', geometry_device='cuda:1')
+        config = build.call_args.args[0]
+        self.assertEqual(config['geometry_device'], 'cuda:1')
+        self.assertEqual(config['device'], 'cpu')
+
     def test_roots_cannot_overlap(self):
         with self.assertRaisesRegex(ValueError,'separate'):
             prepare_all(self.raw,self.raw/'derived')
@@ -171,7 +183,7 @@ class FullTests(unittest.TestCase):
                       '--room-cache-root',str(self.sources),'--output-root',str(self.output),
                       '--torch-hub',str(self.hub),'--device','cpu'])
                 cache.assert_called_once_with(str(self.raw),str(self.registered),str(self.sources),
-                                              str(self.output),str(self.hub),device='cpu')
+                                              str(self.output),str(self.hub),device='cpu', geometry_device='cpu')
 
 
 if __name__=='__main__':

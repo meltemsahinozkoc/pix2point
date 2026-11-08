@@ -47,6 +47,9 @@ bash scripts/run_cached_pipeline.sh all --config pipeline.env
 | `distill` / `finetune` / `scratch` | One training stage; add `--resume` for its existing launcher run |
 | `evaluate` | Full-point evaluation of both selected supervised checkpoints |
 
+For direct `python -m aligned_data cache-all` runs, add `--geometry-device cuda:0`
+to project points on the GPU; the default is `cpu`. Teacher extraction still uses `--device`.
+
 ## Protocol and code
 
 The full preset holds out one complete area. Distillation uses verified targets from the other five; fine-tuning and scratch share the selected 25% or 100% labeled subset. As in the [Pointcept area-holdout protocol](https://github.com/Pointcept/Pointcept/blob/main/configs/s3dis/semseg-pt-v3m1-0-base.py), validation checkpoint selection and final full-point reporting use the same held-out area. Labeled rooms are selected by a fixed hash ranking and rounded up; `SUBSET_SEED` is independent of training `SEED`. Distillation uses only training rooms with verified targets; every room without same-room registered views is explicitly listed in the split. Other custom splits remain disjoint.

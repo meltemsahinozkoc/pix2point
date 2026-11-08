@@ -2,12 +2,13 @@
 import json
 from pathlib import Path
 import time
+import zipfile
 
 import numpy as np
 from PIL import Image
 
 from .cache import AlignedTeacherCache
-from .config import ARRAYS, object_sha256, sha256, validate_config, write_json
+from .config import ARRAYS, object_sha256, sha256, validate_config, validate_geometry_device, write_json
 from .geometry import project_visible, registered_extrinsic
 from .registered import room_images
 from .rooms import CLASSES
@@ -63,7 +64,7 @@ def inputs(config):
     return xyz, images, source, meta
 
 
-def geometry_for(xyz, image, config):
+def geometry_for(xyz, image, config, projector=None):
     raw = image.parents[1]
     depth_path = raw / "depth" / image.name.replace("_domain_rgb.png", "_domain_depth.png")
     pose_path = raw / "pose" / image.name.replace("_domain_rgb.png", "_domain_pose.json")
@@ -76,8 +77,12 @@ def geometry_for(xyz, image, config):
         if rgb.size != (depth.shape[1], depth.shape[0]):
             raise ValueError("RGB and depth image dimensions differ")
     extrinsic = registered_extrinsic(pose["camera_rt_matrix"], image.parents[2].name)
-    match = project_visible(xyz, extrinsic, pose["camera_k_matrix"],
-                            depth, config["depth_tolerance_m"])
+    if projector is None:
+        match = project_visible(xyz, extrinsic, pose["camera_k_matrix"],
+                                depth, config["depth_tolerance_m"])
+    else:
+        match = projector.project_visible(extrinsic, pose["camera_k_matrix"],
+                                          depth, config["depth_tolerance_m"])
     return match, dict(rgb=str(image), depth=str(depth_path), pose=str(pose_path),
                        rgb_sha256=sha256(image), depth_sha256=sha256(depth_path),
                        pose_sha256=sha256(pose_path), original_wh=[depth.shape[1], depth.shape[0]])
@@ -105,6 +110,14 @@ def _saved_geometry(config, xyz, images, source):
     return manifest
 
 
+def _save_cuda_geometry(path, match):
+    """Write standard NPZ arrays with fast lossless compression."""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+        for name, value in match.items():
+            with archive.open(name + ".npy", "w", force_zip64=True) as stream:
+                np.lib.format.write_array(stream, np.asarray(value), allow_pickle=False)
+
+
 def build_geometry(config):
     config = validate_config(config)
     xyz, images, source, _ = inputs(config)
@@ -113,6 +126,11 @@ def build_geometry(config):
         return _saved_geometry(config, xyz, images, source)
     if (output / "metadata.json").exists():
         raise FileExistsError("Existing dense cache has no geometry-stage manifest; use a fresh output_root")
+    projector = None
+    if config.get("geometry_device", "cpu") != "cpu":
+        validate_geometry_device(config["geometry_device"], check_available=True)
+        from .geometry_cuda import CudaRoomProjector
+        projector = CudaRoomProjector(xyz, config["geometry_device"])
     output.mkdir(parents=True, exist_ok=True)
     with (output / "GEOMETRY_STARTED.json").open("x") as stream:
         json.dump(dict(config=config, started_unix=time.time()), stream)
@@ -120,10 +138,15 @@ def build_geometry(config):
     geometry_dir.mkdir(exist_ok=False)
     started = time.monotonic()
     views = []
+    print(json.dumps(dict(stage="geometry_start", room_id=config["room_id"],
+                          geometry_device=config.get("geometry_device", "cpu"), total=len(images))), flush=True)
     for i, image in enumerate(images):
-        match, raw = geometry_for(xyz, image, config)
+        match, raw = geometry_for(xyz, image, config, projector=projector)
         path = geometry_dir / f"{i:05d}.npz"
-        np.savez_compressed(path, **match)
+        if projector is None:
+            np.savez_compressed(path, **match)
+        else:
+            _save_cuda_geometry(path, match)
         errors = match["depth_error"]
         row = dict(view_id=i, geometry=str(path.relative_to(output)),
                    geometry_sha256=sha256(path), visible_points=len(match["point_ids"]),
@@ -135,9 +158,13 @@ def build_geometry(config):
         views.append(row)
         print(json.dumps(dict(stage="geometry", view=i + 1, total=len(images),
                               visible_points=row["visible_points"])), flush=True)
+    fallback_count = projector.fallback_count if projector is not None else None
+    del projector  # Release room tensors before the teacher feature stage.
     manifest = dict(schema_version=1, status="COMPLETE", room_id=config["room_id"],
                     num_points=len(xyz), stage_signature=_signature(config),
                     config=config, views=views, seconds=time.monotonic() - started, **source)
+    if fallback_count is not None:
+        manifest["cpu_fallback_views"] = fallback_count
     write_json(output / "geometry.json", manifest)
     return manifest
 

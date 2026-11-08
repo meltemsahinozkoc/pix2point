@@ -26,6 +26,8 @@ def main(argv=None):
     for name in ("raw-root", "registered-root", "room-cache-root", "output-root", "torch-hub"):
         cache_all.add_argument("--" + name, required=True)
     cache_all.add_argument("--device", default="cuda:0")
+    cache_all.add_argument("--geometry-device", default="cpu", metavar="cpu|cuda[:N]",
+                           help="Projection device; defaults to the CPU reference")
     for name, help_text in (
             ("geometry", "Project raw points and save visible pixel correspondences"),
             ("features", "Read saved geometry and build frozen teacher targets"),
@@ -54,7 +56,8 @@ def main(argv=None):
         elif args.command == "cache-all":
             from .full import cache_all
             result = cache_all(args.raw_root, args.registered_root, args.room_cache_root,
-                               args.output_root, args.torch_hub, device=args.device)
+                               args.output_root, args.torch_hub, device=args.device,
+                               geometry_device=args.geometry_device)
         elif args.command == "prepare":
             from .rooms import prepare_room
             prepare_room(args.raw_root, args.room_id, args.room_cache)
