@@ -13,20 +13,13 @@ import shutil
 import tempfile
 import numpy as np
 from .repairs import derived_annotation, known_duplicate
+from .config import sha256 as _sha256
 
 CLASSES = ["ceiling", "floor", "wall", "beam", "column", "window", "door",
            "table", "chair", "sofa", "bookcase", "board", "clutter"]
 _OBJECT = re.compile(r"^([A-Za-z]+)_(\d+)\.txt$")
 _LAYOUT = {"xyz": (np.dtype("float64"), 3), "rgb": (np.dtype("uint8"), 3),
            "labels": (np.dtype("int64"), None), "instance": (np.dtype("int32"), None)}
-
-
-def _sha256(path):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(2 ** 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _object_files(directory, *, repair_root=None, repair_records=None):

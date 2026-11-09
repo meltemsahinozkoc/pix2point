@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ditr_dgcnn.splits import (CLASS_NAMES, S3DIS_ROOMS, AREA_COUNTS, load_split,
                                validate_room_inventory, select_labeled_rooms, object_sha256)
-from ditr_dgcnn.protocol import evaluation_policy, pretraining_sha256, teacher_policy
+from ditr_dgcnn.protocol import evaluation_policy, pretraining_sha256, teacher_policy, validate_teacher_scope
 
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
 PREP_PIN = "2bcba889f35553b06411276459e96e8fe4971857"
@@ -76,6 +76,17 @@ class Pipeline:
         if not re.fullmatch(r"[1-6]", test_area):
             raise ValueError("TEST_AREA must be one integer from 1 through 6")
         self.test_area = int(test_area)
+        self.cache_scope = self.env.get("CACHE_AREAS", "train")
+        self.cache_areas = [area for area in AREA_COUNTS if self.cache_scope == "all" or area != self.test_area]
+        self.teacher_batch_size = self.env.get("TEACHER_BATCH_SIZE", "4")
+        self.aggregation_device = self.env.get("AGGREGATION_DEVICE", "auto")
+        if self.full_protocol:
+            if self.cache_scope not in {"train", "all"}:
+                raise ValueError("CACHE_AREAS must be train or all")
+            if not re.fullmatch(r"[0-9]+", self.teacher_batch_size) or int(self.teacher_batch_size) < 1:
+                raise ValueError("TEACHER_BATCH_SIZE must be a positive integer")
+            if not re.fullmatch(r"cpu|auto|cuda(?::(?:0|[1-9][0-9]*))?", self.aggregation_device):
+                raise ValueError("AGGREGATION_DEVICE must be cpu, auto, cuda or cuda:N")
         label_percent = self.env.get("LABEL_PERCENT", "100")
         subset_seed = self.env.get("SUBSET_SEED", "0")
         if label_percent not in {"25", "100"} or not re.fullmatch(r"[0-9]+", subset_seed):
@@ -115,10 +126,11 @@ class Pipeline:
                         S3DIS_SPLIT=self.repo / "configs/cached_dgcnn/area3_18train_5val.json",
                         RUN_ROOT=self.db / "pix2point-runs" / run_name)
         if self.full_protocol:
+            cache_name = "full" if self.cache_scope == "all" else f"train-excluding-area{self.test_area}"
             defaults.update(PREP_ROOT=self.repo,
                             S3DIS_RAW_ROOT=self.db / "S3DIS/Stanford3dDataset_v1.2",
                             REGISTERED_ROOT=self.db / "Stanford2D3DS",
-                            ALIGNED_INDEX=self.db / "pix2point/teacher/full/index.json",
+                            ALIGNED_INDEX=self.db / f"pix2point/teacher/{cache_name}/index.json",
                             S3DIS_SPLIT=self.db / f"pix2point/splits/{fold_name}.json")
         self.paths = {name: absolute(self.env.get(name, default), name) for name, default in defaults.items()}
         if self.full_protocol and self.paths["PREP_ROOT"] != self.repo:
@@ -246,13 +258,17 @@ class Pipeline:
             if sha256(index_path) != self.split_manifest["protocol"]["teacher_index_sha256"]:
                 raise ValueError("Teacher index differs from the sealed benchmark manifest")
         index = read_json(index_path)
+        if self.full_protocol:
+            areas = validate_teacher_scope(index, self.split["train_pool"])
+            if self.cache_scope == "all" and len(areas) < 6:
+                raise ValueError("CACHE_AREAS=all needs an all-Area index; choose a fresh ALIGNED_INDEX")
         if not isinstance(index.get("rooms"), list):
             raise ValueError("Teacher index must contain a rooms list")
         records = {}
         for row in index["rooms"]:
             if not isinstance(row, dict) or not isinstance(row.get("room_id"), str) or not re.fullmatch(r"Area_[1-6]/[A-Za-z0-9][A-Za-z0-9_-]*", row["room_id"]) or row["room_id"] in records:
                 raise ValueError("Invalid or duplicate teacher index room")
-            if row.get("status") not in {"VERIFIED", "NO_REGISTERED_VIEWS"}:
+            if not self.full_protocol and row.get("status") not in {"VERIFIED", "NO_REGISTERED_VIEWS"}:
                 raise ValueError(f"Unverified teacher index room: {row['room_id']}")
             records[row["room_id"]] = row
         if self.full_protocol:
@@ -403,14 +419,14 @@ class Pipeline:
         teacher_roots = []
         cache_rooms = self.split["distill_train"]
         if self.full_protocol and needs_teacher and p["ALIGNED_INDEX"].is_file():
-            records = read_json(p["ALIGNED_INDEX"]).get("rooms")
-            if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
-                raise ValueError("Teacher index must contain room records")
-            validate_room_inventory([row.get("room_id") for row in records])
+            index = read_json(p["ALIGNED_INDEX"])
+            validate_teacher_scope(index, self.split["train_pool"])
+            records = index["rooms"]
             verified = {row["room_id"] for row in records if row.get("status") == "VERIFIED"}
             if not p["S3DIS_SPLIT"].is_file():
                 self.split["distill_train"] = sorted(verified & set(self.split["train_pool"]))
-            cache_rooms = sorted(verified) if runs_cache or runs_setup or runs_split else self.split["distill_train"]
+            cache_rooms = (sorted(room for room in verified if int(room[5]) in self.cache_areas)
+                           if runs_cache or runs_setup or runs_split else self.split["distill_train"])
         if needs_teacher:
             self.cache_ready, teacher_roots = self.check_cache(cache_rooms, full=runs_cache)
             if self.cache_ready and not runs_cache:
@@ -443,7 +459,8 @@ class Pipeline:
         for room in sorted(source_rooms):
             metadata, source = self.source_metadata(
                 room, allow_missing=prepares_sources,
-                full=(runs_cache and self.cache_ready and room not in cache_rooms) or runs_prepare)
+                full=(runs_cache and self.cache_ready and room not in cache_rooms
+                      and (not self.full_protocol or int(room[5]) in self.cache_areas)) or runs_prepare)
             self.sources_ready = self.sources_ready and metadata is not None
             if not self.full_protocol and prepares_sources and not room.startswith("Area_3/") and (
                     metadata is None or any(not (source / name).is_file() for name in SOURCE_ARRAYS)):
@@ -812,7 +829,9 @@ class Pipeline:
                     command = ["cache-all", "--raw-root", self.paths["S3DIS_RAW_ROOT"],
                                "--registered-root", self.paths["REGISTERED_ROOT"],
                                "--room-cache-root", self.paths["S3DIS_CACHE_ROOT"],
-                               "--output-root", self.paths["ALIGNED_INDEX"].parent, "--torch-hub", self.db / "torch_hub"]
+                               "--output-root", self.paths["ALIGNED_INDEX"].parent, "--torch-hub", self.db / "torch_hub",
+                               "--geometry-device", "cuda:0", "--teacher-batch-size", self.teacher_batch_size,
+                               "--aggregation-device", self.aggregation_device, "--areas", *self.cache_areas]
                 else:
                     command = ["area3", "--db-root", self.db]
                 self.command([self.python["PREP_PYTHON"], "-m", "aligned_data", *command, "--device", "cuda:0"], self.preprocessing_env())
@@ -820,13 +839,14 @@ class Pipeline:
                     rooms = self.split["distill_train"]
                     if self.full_protocol:
                         rows = read_json(self.paths["ALIGNED_INDEX"])["rooms"]
-                        rooms = [row["room_id"] for row in rows if row["status"] == "VERIFIED"]
+                        rooms = [row["room_id"] for row in rows if row["status"] == "VERIFIED"
+                                 and int(row["room_id"][5]) in self.cache_areas]
                     cache_ready, _ = self.check_cache(rooms, full=True)
                     if not cache_ready:
                         raise ValueError("Cache generation did not produce a verified index")
                     other_rooms = set(self.split["train_pool"]) | set(self.split["val"])
                     for room in sorted(other_rooms - set(self.split["distill_train"])):
-                        self.source_metadata(room, full=True)
+                        self.source_metadata(room, full=not self.full_protocol or int(room[5]) in self.cache_areas)
             elif stage in {"distill", "finetune", "scratch"}:
                 self.check_runtime("train")
                 self.train(stage)

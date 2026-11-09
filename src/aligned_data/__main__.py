@@ -28,6 +28,10 @@ def main(argv=None):
     cache_all.add_argument("--device", default="cuda:0")
     cache_all.add_argument("--geometry-device", default="cpu", metavar="cpu|cuda[:N]",
                            help="Projection device; defaults to the CPU reference")
+    cache_all.add_argument("--teacher-batch-size", type=int, default=1)
+    cache_all.add_argument("--aggregation-device", default="cpu", metavar="cpu|auto|cuda[:N]")
+    cache_all.add_argument("--areas", type=int, nargs="+", choices=range(1, 7),
+                           help="Areas to cache; omitted means all six")
     for name, help_text in (
             ("geometry", "Project raw points and save visible pixel correspondences"),
             ("features", "Read saved geometry and build frozen teacher targets"),
@@ -57,7 +61,8 @@ def main(argv=None):
             from .full import cache_all
             result = cache_all(args.raw_root, args.registered_root, args.room_cache_root,
                                args.output_root, args.torch_hub, device=args.device,
-                               geometry_device=args.geometry_device)
+                               geometry_device=args.geometry_device, teacher_batch_size=args.teacher_batch_size,
+                               aggregation_device=args.aggregation_device, areas=args.areas)
         elif args.command == "prepare":
             from .rooms import prepare_room
             prepare_room(args.raw_root, args.room_id, args.room_cache)

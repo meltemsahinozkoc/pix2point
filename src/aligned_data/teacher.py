@@ -18,6 +18,32 @@ def load_teacher(config):
 
 
 @torch.inference_mode()
+def extract_maps(model, image_paths, config):
+    """Extract an ordered batch, retaining each image's original dimensions."""
+    arrays, original_wh = [], []
+    for path in image_paths:
+        with Image.open(path) as image:
+            original_wh.append(image.size)
+            image = image.convert("RGB").resize((config["image_size"], config["image_size"]),
+                                                resample=Image.Resampling.BICUBIC)
+            arrays.append(np.asarray(image, dtype=np.float32) / 255.0)
+    if not arrays:
+        raise ValueError("At least one teacher image is required")
+    # NCHW keeps patch projection consistent with the original single-image path.
+    x = torch.from_numpy(np.stack(arrays)).permute(0, 3, 1, 2).contiguous().to(config["device"])
+    mean = x.new_tensor([.485, .456, .406])[None, :, None, None]
+    std = x.new_tensor([.229, .224, .225])[None, :, None, None]
+    tokens = model.forward_features((x - mean) / std)["x_norm_patchtokens"]
+    batch = len(original_wh)
+    grid = config["image_size"] // config["patch_size"]
+    if tokens.shape != (batch, grid * grid, config["feature_dim"]):
+        raise ValueError(f"Unexpected DINOv2 token shape: {tuple(tokens.shape)}")
+    if not torch.isfinite(tokens).all():
+        raise ValueError("Teacher produced non-finite features")
+    return tokens.transpose(1, 2).reshape(batch, config["feature_dim"], grid, grid), original_wh
+
+
+@torch.inference_mode()
 def extract_map(model, image_path, config):
     with Image.open(image_path) as image:
         original_wh = image.size

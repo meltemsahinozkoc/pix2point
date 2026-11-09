@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 import pytest
 
-from test_cached_ditr_protocol import assets
+from test_cached_ditr_protocol import assets, scoped_index
 from test_cached_pipeline_launcher import Harness, ROOT, options, snapshot
 
 
@@ -41,6 +41,50 @@ def test_full_dryrun_stdlib_external_cwd_spaces_and_future_inputs(h):
     assert "prepare-all" in result.stdout and "cache-all" in result.stdout
     assert "ditr_dgcnn.protocol create" in result.stdout
     assert "aligned-data-generation" not in result.stdout
+    assert "--areas 1 2 3 4 6" in result.stdout
+    assert "--geometry-device cuda:0 --teacher-batch-size 4 --aggregation-device auto" in result.stdout
+
+
+@pytest.mark.parametrize("area", range(1, 7))
+@pytest.mark.parametrize("scope", ["train", "all"])
+def test_default_cache_path_and_area_flags_are_fold_scoped(h, area, scope):
+    h.settings.pop("ALIGNED_INDEX")
+    future = h.root / "future database"
+    result = h.run("all", "--dry-run", DB_ROOT=str(future), TEST_AREA=str(area), CACHE_AREAS=scope,
+                   S3DIS_CACHE_ROOT=str(future / "arrays"), TEACHER_BATCH_SIZE="2", AGGREGATION_DEVICE="cpu")
+    assert result.returncode == 0, result.stderr + result.stdout
+    name = "full" if scope == "all" else f"train-excluding-area{area}"
+    assert str(future / f"pix2point/teacher/{name}/index.json") in result.stdout
+    areas = [other for other in range(1, 7) if scope == "all" or other != area]
+    assert "--areas " + " ".join(map(str, areas)) in result.stdout
+    assert "--teacher-batch-size 2 --aggregation-device cpu" in result.stdout
+    assert not h.rows()
+
+
+def test_scoped_cache_runs_quarter_labels_with_complete_evaluation(h, assets):
+    h.index.write_text(json.dumps(scoped_index(assets, [1, 2, 3, 4, 6])))
+    result = h.run("all", LABEL_PERCENT="25")
+    assert result.returncode == 0, result.stderr + result.stdout
+    manifest = json.loads(Path(h.settings["S3DIS_SPLIT"]).read_text())
+    assert len(manifest["train_pool"]) == 204 and len(manifest["labeled_train"]) == 51
+    assert len(manifest["test"]) == 68 and manifest["test"] == manifest["val"]
+    assert len(manifest["distill_train"]) == 203
+    assert all(row["eval_split"] == "test" for row in h.rows("runtime") if row["stage"] == "evaluate")
+
+
+def test_unrequested_training_rooms_fail_before_launcher_filters_verified_rows(h, assets):
+    h.index.write_text(json.dumps(scoped_index(assets, [1, 2, 3, 4])))
+    result = h.run("all", LABEL_PERCENT="25")
+    assert result.returncode != 0 and "Training room was NOT_REQUESTED" in result.stderr
+    assert not h.rows() and not h.run_root.exists()
+
+
+def test_all_cache_scope_rejects_a_scoped_index_without_mutation(h, assets):
+    h.index.write_text(json.dumps(scoped_index(assets, [1, 2, 3, 4, 6])))
+    before = h.index.read_bytes()
+    result = h.run("cache", CACHE_AREAS="all")
+    assert result.returncode != 0 and "all-Area index" in result.stderr
+    assert h.index.read_bytes() == before and not h.rows()
 
 
 def test_full_existing_assets_all_flow_and_area5_budget(h):
@@ -71,7 +115,9 @@ def test_full_split_stage_needs_no_gpu_or_training_interpreter(h):
 
 
 @pytest.mark.parametrize("changes", [{"TEST_AREA": "0"}, {"TEST_AREA": "7"},
-                                     {"TEST_AREA": "5,6"}, {"PROTOCOL": "unknown"}])
+                                     {"TEST_AREA": "5,6"}, {"PROTOCOL": "unknown"},
+                                     {"CACHE_AREAS": "1,2"}, {"TEACHER_BATCH_SIZE": "0"},
+                                     {"TEACHER_BATCH_SIZE": "wrong"}, {"AGGREGATION_DEVICE": "cuda:-1"}])
 def test_full_invalid_settings_fail_before_commands(h, changes):
     result = h.run("all", **changes)
     assert result.returncode != 0

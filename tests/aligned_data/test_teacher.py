@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from aligned_data.teacher import extract_map, sample_features
+from aligned_data.teacher import extract_map, extract_maps, sample_features
 from aligned_data.verify import numpy_bilinear
 
 
@@ -53,6 +53,64 @@ class TeacherTests(unittest.TestCase):
         assert feature_map.shape == (1, 384, 2, 2)
         assert feature_map[0, 10, 1, 0] == 2 * 384 + 10
 
+
+    def test_batch_preserves_image_order_dimensions_and_serial_features(self):
+        paths, sizes = [], [(8, 4), (3, 7), (9, 6)]
+        for i, size in enumerate(sizes):
+            path = self.tmp_path / f"image-{i}.png"
+            Image.new("RGB", size, (20 + i * 50, 30, 80)).save(path)
+            paths.append(path)
+        calls = []
+
+        class Stub:
+            def forward_features(self, value):
+                calls.append(len(value))
+                assert value.dtype == torch.float32
+                assert not torch.is_grad_enabled()
+                tokens = torch.arange(4 * 384).reshape(1, 4, 384).float()
+                return {"x_norm_patchtokens": tokens + value[:, :1, :1, :1].reshape(-1, 1, 1)}
+
+        config = dict(image_size=28, patch_size=14, feature_dim=384, device="cpu")
+        maps, actual_sizes = extract_maps(Stub(), paths, config)
+        serial = [extract_map(Stub(), path, config)[0] for path in paths]
+        self.assertEqual(actual_sizes, sizes)
+        self.assertEqual(calls, [3, 1, 1, 1])
+        torch.testing.assert_close(maps, torch.cat(serial), rtol=0, atol=0)
+
+    def test_legacy_singleton_stride_and_contiguous_batch_input(self):
+        path = self.tmp_path / "pattern.png"
+        array = np.arange(7 * 9 * 3, dtype=np.uint8).reshape(7, 9, 3)
+        Image.fromarray(array).save(path)
+        inputs = []
+
+        class Stub:
+            def forward_features(self, value):
+                inputs.append((value.stride(), value.is_contiguous(), value.clone()))
+                return {"x_norm_patchtokens": torch.zeros(len(value), 4, 384)}
+
+        config = dict(image_size=28, patch_size=14, feature_dim=384, device="cpu")
+        extract_map(Stub(), path, config)
+        extract_maps(Stub(), [path, path], config)
+        extract_maps(Stub(), [path], config)
+        self.assertEqual(inputs[0][0], (3, 1, 84, 3))
+        self.assertFalse(inputs[0][1])
+        for stride, contiguous, value in inputs[1:]:
+            self.assertTrue(contiguous)
+            self.assertEqual(stride, (2352, 784, 28, 1))
+            torch.testing.assert_close(value[0], inputs[0][2][0], rtol=0, atol=0)
+
+    def test_empty_or_invalid_batch_features_fail(self):
+        config = dict(image_size=28, patch_size=14, feature_dim=384, device="cpu")
+        with self.assertRaisesRegex(ValueError, "At least one"):
+            extract_maps(object(), [], config)
+        path = self.tmp_path / "image.png"
+        Image.new("RGB", (3, 7)).save(path)
+        for tokens in (torch.zeros(1, 4, 384), torch.full((2, 4, 384), float("nan"))):
+            class Stub:
+                def forward_features(self, value):
+                    return {"x_norm_patchtokens": tokens}
+            with self.subTest(shape=tokens.shape), self.assertRaises(ValueError):
+                extract_maps(Stub(), [path, path], config)
 
     def test_bad_pixel_coordinates_rejected(self):
         for uv in (np.array([1., 2.]), np.array([[np.nan, 0.]])):

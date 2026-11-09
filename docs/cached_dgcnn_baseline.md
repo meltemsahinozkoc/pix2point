@@ -53,16 +53,21 @@ bash scripts/run_cached_pipeline.sh all --config pipeline.env
 
 `all` runs `setup → prepare → cache → split → distill → finetune → scratch → evaluate`. Individual stages use the same command with a different stage name. `prepare` and `split` need no GPU; raw source preparation uses `PREP_PYTHON`, while split generation uses the standard-library launcher Python. The `cache` stage requires all source arrays first. Setup uses this checkout's integrated preprocessing package, isolated environments, the exact DITR pin below, and frozen pinned official DINOv2-S. It does not download datasets or install system CUDA/drivers. Existing `TRAIN_PYTHON`, `PREP_PYTHON` and `DITR_ROOT` may be reused; the full preset does not use `PREP_ROOT` or clone a second preprocessing branch.
 
+The full preset uses GPU geometry, `TEACHER_BATCH_SIZE=4` and `AGGREGATION_DEVICE=auto`. View features are accumulated on the teacher GPU when the room fits with workspace headroom; otherwise CPU aggregation is used. Lower the batch size if DINOv2 inference runs out of memory. To retry an incomplete teacher stage, set `ALIGNED_INDEX` to `index.json` inside a fresh output directory; partial outputs are preserved. Target policy and stored formats stay the same. Unchanged-file checks are reused within one invocation; a separately invoked verification reads fresh bytes.
+
+`CACHE_AREAS=train` (default) generates targets only outside `TEST_AREA`. The complete index still lists all 272 rooms: held-out entries are `NOT_REQUESTED`, distinct from `NO_REGISTERED_VIEWS`. A training room may never be `NOT_REQUESTED`. Set `CACHE_AREAS=all` for a shared cache across folds; 25% and 100% labels use the same teacher pool.
+
 | Default path | Contents |
 |---|---|
 | `DB_ROOT/pix2point/room_arrays/Area_N/<room>` | All source arrays and source/repair metadata |
-| `DB_ROOT/pix2point/teacher/full/Area_N/<room>` | Dense teacher cache for each room with registered views |
-| `DB_ROOT/pix2point/teacher/full/index.json` | Complete 272-room index, including explicit no-view reasons |
+| `DB_ROOT/pix2point/teacher/train-excluding-areaN/Area_M/<room>` | Teacher targets for training rooms; `N` is `TEST_AREA` |
+| `DB_ROOT/pix2point/teacher/train-excluding-areaN/index.json` | 272-room index with explicit no-view and unrequested entries |
+| `DB_ROOT/pix2point/teacher/full/` | Cache/index location when `CACHE_AREAS=all` |
 | `DB_ROOT/pix2point/splits/areaN-labelP-subsetS.json` | Generated fold, source receipts and distillation exclusions |
 | `DB_ROOT/pix2point-runs/RUN_NAME` | Three training stages and separate evaluation outputs |
 | `WORK_ROOT/envs`, `WORK_ROOT/src/ditr`, `DB_ROOT/torch_hub` | Isolated environments, pinned DITR and teacher weights |
 
-These source/cache/split/run paths are overridable in the preset. Existing source layouts under `room_arrays/rooms/Area_N/<room>` are also accepted. Compatible completed outputs are reused; conflicting outputs are preserved and rejected. A supplied full index must include every source room and valid metadata/verification receipts. `cache` checks actual source/target file hashes; training readers also check bytes. Split creation verifies metadata identities, expected counts and file existence; it does not repeat the full array-byte scan. A 23-room historical Area 3 index remains usable with the legacy preset; it is not a full-dataset index.
+These source/cache/split/run paths are overridable in the preset. Existing source layouts under `room_arrays/rooms/Area_N/<room>` are also accepted. Compatible completed outputs are reused; conflicting outputs are preserved and rejected. To reuse an existing all-Area cache, set `ALIGNED_INDEX` to its index. A supplied full index must include every source room and valid metadata/verification receipts for cached rooms. `cache` checks actual source/target file hashes; training readers also check bytes. Split creation verifies metadata identities, expected counts and file existence; it does not repeat the full array-byte scan. A 23-room historical Area 3 index remains usable with the legacy preset; it is not a full-dataset index.
 
 Every `NO_REGISTERED_VIEWS` training-room exclusion is written to the generated manifest. Fine-tuning and scratch use `labeled_train`, selected independently of teacher availability. Unknown, missing or unverified index entries fail. Same-room view selection uses both Area 5 subtrees; Area 5b receives the exact upstream extrinsic correction while raw XYZ stays unrotated. Input checks validate all room names, seven subtrees and observed RGB/depth/pose pairing. Detecting an entirely absent triplet additionally requires an authoritative release view inventory. Real-data checks cover source loading and DGCNN forward/backward across all six Areas, plus Area 3 cached distillation. Full-area cache generation is in progress; end-to-end benchmark validation is still pending.
 
@@ -72,7 +77,7 @@ Use `finetune --config pipeline.env --resume` to resume one launcher stage witho
 
 The full preset uses `EVAL_SPLIT=test` and writes `evaluate-finetune-test` / `evaluate-scratch-test`. Explicit `EVAL_SPLIT=val` keeps separate `evaluate-finetune` / `evaluate-scratch` directories. Training always selects checkpoints with validation blocks. Each reported full-room prediction covers every original point exactly once.
 
-After separately training and evaluating all six folds, aggregate one method at a time. Set the paths to the six completed reports:
+For six-fold experiments, use `CACHE_AREAS=all` and the same complete teacher index for every fold. Aggregation checks the shared teacher inventory identity; separately generated fold-scoped indexes are not interchangeable. After separately training and evaluating all six folds, aggregate one method at a time. Set the paths to the six completed reports:
 
 ```bash
 PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" python3.11 -m ditr_dgcnn.protocol aggregate \

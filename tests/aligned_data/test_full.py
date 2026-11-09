@@ -15,7 +15,7 @@ import torch
 from ditr_dgcnn.splits import S3DIS_ROOMS
 from aligned_data.__main__ import main
 from aligned_data.config import sha256
-from aligned_data.full import cache_all, inventory_raw, inventory_registered, prepare_all
+from aligned_data.full import cache_all, inventory_raw, inventory_registered, prepare_all, annotation_source, _validate_existing
 from aligned_data.registered import AREA_MAPPING
 
 
@@ -53,9 +53,9 @@ class FullTests(unittest.TestCase):
             mocked.start()
             self.addCleanup(mocked.stop)
 
-    def generate(self):
+    def generate(self, **options):
         with contextlib.redirect_stdout(io.StringIO()):
-            return cache_all(self.raw,self.registered,self.sources,self.output,self.hub,device='cpu')
+            return cache_all(self.raw,self.registered,self.sources,self.output,self.hub,device='cpu', **options)
 
     def test_complete_inventory_index_and_read_only_repeat(self):
         raw_before=snapshot(self.raw)
@@ -69,6 +69,8 @@ class FullTests(unittest.TestCase):
         self.assertIn('wholly_missing_triplets_not_provable',observed['inventory_scope'])
         result=self.generate()
         self.assertEqual(result['summary']['num_rooms'],272)
+        self.assertNotIn('requested_areas', result)
+        self.assertNotIn('not_requested_rooms', result['summary'])
         self.assertEqual(result['summary']['verified_rooms'],6)
         self.assertEqual(result['summary']['no_registered_views'],266)
         self.assertEqual(result['summary']['num_views'],7)
@@ -84,6 +86,47 @@ class FullTests(unittest.TestCase):
         self.assertEqual(snapshot(self.sources),sources_before)
         self.assertEqual(snapshot(self.raw),raw_before)
         self.assertEqual(json.loads((self.output/'index.json').read_text()),result)
+
+    def test_selected_areas_keep_complete_index_and_preserve_unrequested_rooms(self):
+        prepare_all(self.raw, self.sources)
+        areas = [1, 2, 3, 4, 6]
+        with patch('aligned_data.full.annotation_source', wraps=annotation_source) as raw_checks, \
+                patch('aligned_data.full._validate_existing', wraps=_validate_existing) as array_checks:
+            result = self.generate(areas=areas)
+        self.assertEqual(result['requested_areas'], areas)
+        self.assertEqual(result['summary']['num_rooms'], 272)
+        self.assertEqual(result['summary']['not_requested_rooms'], 68)
+        self.assertEqual(result['summary']['verified_rooms'], 5)
+        self.assertTrue(all(not call.args[1].startswith('Area_5/') for call in raw_checks.call_args_list))
+        self.assertTrue(all(call.args[0].parent.name != 'Area_5' for call in array_checks.call_args_list))
+        heldout = [row for row in result['rooms'] if row['room_id'].startswith('Area_5/')]
+        for row in heldout:
+            self.assertEqual(row['status'], 'NOT_REQUESTED')
+            self.assertNotIn('root', row)
+            self.assertNotIn('metadata_sha256', row)
+            self.assertFalse((self.output / row['room_id']).exists())
+        self.assertEqual(next(row for row in heldout if row['room_id'] == 'Area_5/office_1')['num_views'], 2)
+        before = snapshot(self.output)
+        self.assertEqual(self.generate(areas=list(reversed(areas))), result)
+        self.assertEqual(snapshot(self.output), before)
+        with self.assertRaisesRegex(ValueError, 'different Areas'):
+            self.generate()
+        self.assertEqual(snapshot(self.output), before)
+
+    def test_unrequested_source_arrays_still_must_exist(self):
+        prepare_all(self.raw, self.sources)
+        (self.sources / 'Area_5/office_1/xyz.npy').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.generate(areas=[1, 2, 3, 4, 6])
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_areas_fail_before_inventory_or_outputs(self):
+        for areas in ([], [0], [7], [True], [1, 1], ['1'], '1,2'):
+            with self.subTest(areas=areas), patch('aligned_data.full.inventory_raw') as inventory:
+                with self.assertRaisesRegex(ValueError, 'areas'):
+                    self.generate(areas=areas)
+                inventory.assert_not_called()
+                self.assertFalse(self.output.exists())
 
     def test_missing_raw_room_and_unexpected_room_fail_before_writes(self):
         room=self.raw/S3DIS_ROOMS[-1]
@@ -139,10 +182,12 @@ class FullTests(unittest.TestCase):
                 patch('aligned_data.pipeline.build', side_effect=RuntimeError('stop before teacher')) as build:
             with self.assertRaisesRegex(RuntimeError, 'stop before teacher'):
                 cache_all(self.raw, self.registered, self.sources, self.output, self.hub,
-                          device='cpu', geometry_device='cuda:1')
+                          device='cpu', geometry_device='cuda:1', teacher_batch_size=4, aggregation_device='auto')
         config = build.call_args.args[0]
         self.assertEqual(config['geometry_device'], 'cuda:1')
         self.assertEqual(config['device'], 'cpu')
+        self.assertEqual(config['teacher_batch_size'], 4)
+        self.assertEqual(config['aggregation_device'], 'auto')
 
     def test_roots_cannot_overlap(self):
         with self.assertRaisesRegex(ValueError,'separate'):
@@ -183,7 +228,8 @@ class FullTests(unittest.TestCase):
                       '--room-cache-root',str(self.sources),'--output-root',str(self.output),
                       '--torch-hub',str(self.hub),'--device','cpu'])
                 cache.assert_called_once_with(str(self.raw),str(self.registered),str(self.sources),
-                                              str(self.output),str(self.hub),device='cpu', geometry_device='cpu')
+                                              str(self.output),str(self.hub),device='cpu', geometry_device='cpu',
+                                              teacher_batch_size=1, aggregation_device='cpu', areas=None)
 
 
 if __name__=='__main__':

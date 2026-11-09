@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from aligned_data.cache import AlignedTeacherCache, export_room_targets
-from aligned_data.config import sha256
+from aligned_data.config import sha256, validation_session
 
 
 def _make_dense(tmp_path):
@@ -122,6 +122,43 @@ class CacheTests(unittest.TestCase):
         np.save(root / "teacher_features.npy", values)
         with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
             export_room_targets(root, room, tmp_path / "bad.npz")
+
+    def test_unchanged_norm_check_reused_only_inside_one_session(self):
+        room, root = self.dense
+        with patch("aligned_data.cache.np.linalg.norm", wraps=np.linalg.norm) as norm:
+            with validation_session():
+                AlignedTeacherCache(root, room).validate_artifacts()
+                AlignedTeacherCache(root, room).validate_artifacts()
+            self.assertEqual(norm.call_count, 1)
+            AlignedTeacherCache(root, room).validate_artifacts()
+            self.assertEqual(norm.call_count, 2)
+
+    def test_changed_norm_with_updated_digest_is_not_reused(self):
+        room, root = self.dense
+        with validation_session():
+            AlignedTeacherCache(root, room).validate_artifacts()
+            features = np.load(root / "teacher_features.npy")
+            features[0, 0] = .5
+            np.save(root / "teacher_features.npy", features)
+            meta = json.loads((root / "metadata.json").read_text())
+            meta["artifact_sha256"]["teacher_features.npy"] = sha256(root / "teacher_features.npy")
+            (root / "metadata.json").write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError, "not L2 normalized"):
+                AlignedTeacherCache(root, room).validate_artifacts()
+
+    def test_changed_mask_and_counts_recheck_invalid_feature_rows(self):
+        room, root = self.dense
+        with validation_session():
+            AlignedTeacherCache(root, room).validate_artifacts()
+            meta = json.loads((root / "metadata.json").read_text())
+            for name in ("valid_mask.npy", "view_counts.npy"):
+                values = np.load(root / name)
+                values[0] = 0
+                np.save(root / name, values)
+                meta["artifact_sha256"][name] = sha256(root / name)
+            (root / "metadata.json").write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError, "Invalid teacher rows"):
+                AlignedTeacherCache(root, room).validate_artifacts()
 
 if __name__ == "__main__":
     unittest.main()

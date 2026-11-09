@@ -5,14 +5,15 @@ import time
 import zipfile
 
 import numpy as np
+import torch
 from PIL import Image
 
 from .cache import AlignedTeacherCache
-from .config import ARRAYS, object_sha256, sha256, validate_config, validate_geometry_device, write_json
+from .config import ARRAYS, object_sha256, sha256, validate_config, validate_geometry_device, validation_session, write_json
 from .geometry import project_visible, registered_extrinsic
 from .registered import room_images
 from .rooms import CLASSES
-from .teacher import extract_map, load_teacher, sample_features, teacher_metadata
+from .teacher import extract_map, extract_maps, load_teacher, sample_features, teacher_metadata
 
 
 def _signature(config, features=False):
@@ -197,6 +198,38 @@ def _reuse_feature_cache(config, output, geometry_hash):
     return cache.metadata
 
 
+def _allocate_sums(config, n, channels):
+    """Choose one accumulator before any view updates; keep room sums float32."""
+    mode = config.get("aggregation_device", "cpu")
+    teacher_device = torch.device(config["device"])
+    if mode == "cpu" or (mode == "auto" and teacher_device.type == "cpu"):
+        return np.zeros((n, channels), dtype=np.float32)
+    if teacher_device.type != "cuda":
+        raise ValueError("CUDA aggregation requires the teacher on the same CUDA device")
+    teacher_index = teacher_device.index
+    if teacher_index is None:
+        teacher_index = torch.cuda.current_device()
+    device = torch.device("cuda", teacher_index)
+    if mode != "auto":
+        requested = torch.device(mode)
+        requested_index = requested.index if requested.index is not None else torch.cuda.current_device()
+        if requested.type != "cuda" or requested_index != teacher_index:
+            raise ValueError("CUDA aggregation must use the teacher CUDA device")
+    required = n * channels * np.dtype(np.float32).itemsize
+    # Leave room for the next FP32 teacher batch and sampled/gathered point chunks.
+    reserve = max(2 * 1024**3, config.get("teacher_batch_size", 1) * 512 * 1024**2)
+    reserve += 2 * min(n, config["chunk_points"]) * channels * 4
+    free, _ = torch.cuda.mem_get_info(device)
+    reusable = max(0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
+    available = free + reusable
+    if required <= available - reserve:
+        try:
+            return torch.zeros((n, channels), dtype=torch.float32, device=device)
+        except torch.cuda.OutOfMemoryError:
+            pass  # No view has updated sums or counts; CPU fallback is safe.
+    return np.zeros((n, channels), dtype=np.float32)
+
+
 def _write_dense_targets(output, sums, counts, chunk_points):
     """Write mean-then-L2 targets and their original-row lookup arrays."""
     n, channels = sums.shape
@@ -206,7 +239,10 @@ def _write_dense_targets(output, sums, counts, chunk_points):
     for start in range(0, n, chunk_points):
         stop = min(n, start + chunk_points)
         keep = valid[start:stop]
-        block = sums[start:stop] / np.maximum(counts[start:stop, None], 1)
+        block = sums[start:stop]
+        if torch.is_tensor(block):
+            block = block.cpu().numpy()
+        block = block / np.maximum(counts[start:stop, None], 1)
         norms = np.linalg.norm(block, axis=1)
         if np.any(keep & (~np.isfinite(norms) | (norms <= 1e-8))):
             raise ValueError("Observed point has zero or non-finite teacher aggregate")
@@ -240,29 +276,52 @@ def build_features(config):
     maps.mkdir(exist_ok=False)
     started = time.monotonic()
     n, channels = len(xyz), config["feature_dim"]
-    sums = np.zeros((n, channels), dtype=np.float32)
     counts = np.zeros(n, dtype=np.uint16)
     model = load_teacher(config)
     teacher = teacher_metadata(model, config)
     if teacher["requires_grad"] or not teacher["eval_mode"]:
         raise ValueError("Teacher must be frozen and in eval mode")
+    sums = _allocate_sums(config, n, channels)
+    batch_size = config.get("teacher_batch_size", 1)
+    print(json.dumps(dict(stage="features_start", room_id=config["room_id"],
+                          teacher_batch_size=batch_size,
+                          aggregation_device=str(sums.device) if torch.is_tensor(sums) else "cpu")), flush=True)
     views = []
-    for row in geometry["views"]:
-        with np.load(output / row["geometry"], allow_pickle=False) as match:
-            ids, uv = _validate_match(match, row, n)
-        feature_map, wh = extract_map(model, row["rgb"], config)
-        if list(wh) != row["original_wh"]:
-            raise ValueError("Teacher RGB dimensions differ from geometry")
-        path = maps / f"{row['view_id']:05d}.npy"
-        np.save(path, feature_map[0].float().cpu().numpy(), allow_pickle=False)
-        for offset in range(0, len(ids), config["chunk_points"]):
-            sl = slice(offset, offset + config["chunk_points"])
-            sums[ids[sl]] += sample_features(feature_map, uv[sl], wh).cpu().numpy()
-        counts[ids] += 1
-        views.append(dict(row, feature_map=str(path.relative_to(output)),
-                          feature_map_sha256=sha256(path)))
-        print(json.dumps(dict(stage="features", view=row["view_id"] + 1,
-                              total=len(images), visible_points=len(ids))), flush=True)
+    for first in range(0, len(geometry["views"]), batch_size):
+        rows = geometry["views"][first:first + batch_size]
+        try:
+            if len(rows) == 1:
+                batch_maps, wh = extract_map(model, rows[0]["rgb"], config)
+                sizes = [wh]
+            else:
+                batch_maps, sizes = extract_maps(model, [row["rgb"] for row in rows], config)
+        except torch.cuda.OutOfMemoryError as error:
+            raise RuntimeError(f"DINOv2 batch of {len(rows)} images does not fit; lower teacher_batch_size") from error
+        for index, row in enumerate(rows):
+            with np.load(output / row["geometry"], allow_pickle=False) as match:
+                ids, uv = _validate_match(match, row, n)
+            feature_map, wh = batch_maps[index:index + 1], sizes[index]
+            if list(wh) != row["original_wh"]:
+                raise ValueError("Teacher RGB dimensions differ from geometry")
+            path = maps / f"{row['view_id']:05d}.npy"
+            np.save(path, feature_map[0].float().cpu().numpy(), allow_pickle=False)
+            for offset in range(0, len(ids), config["chunk_points"]):
+                sl = slice(offset, offset + config["chunk_points"])
+                sampled = sample_features(feature_map, uv[sl], wh)
+                if torch.is_tensor(sums):
+                    # IDs are unique within this view. Views update in their
+                    # original order; overlapping views are never one scatter.
+                    point_ids = torch.as_tensor(ids[sl], dtype=torch.int64, device=sums.device)
+                    sums.index_add_(0, point_ids, sampled)
+                else:
+                    sums[ids[sl]] += sampled.cpu().numpy()
+                del sampled
+            counts[ids] += 1
+            views.append(dict(row, feature_map=str(path.relative_to(output)),
+                              feature_map_sha256=sha256(path)))
+            print(json.dumps(dict(stage="features", view=row["view_id"] + 1,
+                                  total=len(images), visible_points=len(ids))), flush=True)
+        del feature_map, batch_maps
     valid = _write_dense_targets(output, sums, counts, config["chunk_points"])
     del sums
     write_json(output / "views.json", views)
@@ -284,6 +343,7 @@ def build_features(config):
     return metadata
 
 
+@validation_session()
 def build(config):
     build_geometry(config)
     return build_features(config)

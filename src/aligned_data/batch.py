@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from .config import sha256, validate_config, write_json
+from .config import sha256, validate_config, validation_session, write_json
 from .pipeline import build
 from .rooms import _object_files, prepare_room
 from .verify import verify_cache
@@ -164,6 +164,7 @@ def _verified_report(target, source):
     return result
 
 
+@validation_session()
 def generate_area3(db_root, *, device="cuda:0"):
     """Build and verify all Area 3 caches; publish the index only on success."""
     layout = area3_layout(db_root)

@@ -2,8 +2,11 @@
 import hashlib
 import json
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 import re
+import time
 
 MODEL_REPO = "facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725fc8"
 DEFAULTS = dict(schema_version=1, model_repo=MODEL_REPO, model_name="dinov2_vits14",
@@ -13,14 +16,48 @@ DEFAULTS = dict(schema_version=1, model_repo=MODEL_REPO, model_name="dinov2_vits
                 storage_dtype="float16")
 PATH_KEYS = ("room_cache", "registered_root", "output_root", "torch_hub", "split_path")
 ARRAYS = ("xyz.npy", "rgb.npy", "labels.npy", "instance.npy")
+_validation_state = ContextVar("aligned_data_validation", default=None)
+
+
+@contextmanager
+def validation_session():
+    """Reuse unchanged-file checks within one invocation, never across runs."""
+    if _validation_state.get() is not None:
+        yield
+        return
+    token = _validation_state.set(dict(hashes={}, feature_checks={}))
+    try:
+        yield
+    finally:
+        _validation_state.reset(token)
+
+
+def _file_identity(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def sha256(path):
+    path = Path(path).resolve(strict=True)
+    before = _file_identity(path)
+    # Recent writes can share one filesystem timestamp tick. Hash them afresh.
+    cacheable = time.time_ns() - max(before[-2:]) >= 1_000_000_000
+    state = _validation_state.get()
+    previous = state["hashes"].get(path) if state is not None else None
+    if cacheable and previous is not None and previous[0] == before:
+        return previous[1]
+    if state is not None:
+        state["hashes"].pop(path, None)
     digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
+    with path.open("rb") as stream:
         for block in iter(lambda: stream.read(2 ** 20), b""):
             digest.update(block)
-    return digest.hexdigest()
+    if _file_identity(path) != before:
+        raise ValueError(f"File changed during SHA256 calculation: {path}")
+    result = digest.hexdigest()
+    if cacheable and state is not None:
+        state["hashes"][path] = (before, result)
+    return result
 
 
 def object_sha256(value):
@@ -47,6 +84,21 @@ def validate_geometry_device(device, *, check_available=False):
         if ":" in device and int(device.split(":")[1]) >= torch.cuda.device_count():
             raise ValueError(f"geometry_device index is unavailable: {device}")
     return device
+
+
+def validate_teacher_batch_size(value):
+    if type(value) is not int or value < 1:
+        raise ValueError("teacher_batch_size must be a positive integer")
+    return value
+
+
+def validate_aggregation_device(device, *, check_available=False):
+    if device == "auto":
+        return device
+    try:
+        return validate_geometry_device(device, check_available=check_available)
+    except ValueError as error:
+        raise ValueError(f"Invalid aggregation_device: {error}") from error
 
 
 def validate_config(config, base=None):
@@ -87,6 +139,8 @@ def validate_config(config, base=None):
         raise ValueError("device must be a PyTorch device string")
     # Keep absent CPU defaults out of legacy configuration receipts.
     validate_geometry_device(config.get("geometry_device", "cpu"))
+    validate_teacher_batch_size(config.get("teacher_batch_size", 1))
+    validate_aggregation_device(config.get("aggregation_device", "cpu"))
     output = Path(config["output_root"])
     for name in ("room_cache", "registered_root", "torch_hub"):
         source = Path(config[name])

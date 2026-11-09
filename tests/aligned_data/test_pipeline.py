@@ -80,6 +80,72 @@ class PipelineTests(unittest.TestCase):
         np.testing.assert_array_equal(gathered["view_counts"], [0, 2, 2])
 
 
+    def _add_empty_registered_view(self):
+        raw = Path(self.scene["registered_root"]) / "data"
+        prefix = "camera_test_office_10_frame_002_domain_"
+        Image.new("RGB", (4, 3), (80, 40, 20)).save(raw / "rgb" / (prefix + "rgb.png"))
+        Image.fromarray(np.zeros((3, 4), np.uint16)).save(raw / "depth" / (prefix + "depth.png"))
+        (raw / "pose" / (prefix + "pose.json")).write_text(json.dumps(
+            dict(camera_rt_matrix=np.eye(4)[:3].tolist(), camera_k_matrix=np.eye(3).tolist())))
+
+    def test_batch_partial_tail_overlap_and_empty_view_match_serial_cache(self):
+        self._add_empty_registered_view()
+        baseline = build(self.scene)
+        calls = []
+
+        def single(model, path, config):
+            calls.append([Path(path).name])
+            return _fake_extract(model, path, config)
+
+        def batch(model, paths, config):
+            calls.append([Path(path).name for path in paths])
+            values = [_fake_extract(model, path, config) for path in paths]
+            return torch.cat([value[0] for value in values]), [value[1] for value in values]
+
+        alternate = dict(self.scene, output_root=str(self.tmp_path / "batched"), teacher_batch_size=2)
+        with patch("aligned_data.pipeline.extract_map", single), patch("aligned_data.pipeline.extract_maps", batch):
+            result = build(alternate)
+        self.assertEqual([len(call) for call in calls], [2, 1])
+        self.assertEqual([name for call in calls for name in call],
+                         [Path(row["rgb"]).name for row in json.loads(
+                             (Path(self.scene["output_root"]) / "views.json").read_text())])
+        self.assertEqual(result["stage_signature"], baseline["stage_signature"])
+        for name in ("teacher_features.npy", "point_ids.npy", "view_counts.npy", "valid_mask.npy"):
+            np.testing.assert_array_equal(np.load(Path(alternate["output_root"]) / name),
+                                          np.load(Path(self.scene["output_root"]) / name))
+        np.testing.assert_array_equal(np.load(Path(alternate["output_root"]) / "view_counts.npy"), [2, 2, 2, 2, 0])
+        rows = json.loads((Path(alternate["output_root"]) / "views.json").read_text())
+        self.assertEqual([row["view_id"] for row in rows], [0, 1, 2])
+        self.assertEqual(rows[-1]["visible_points"], 0)
+        self.assertEqual(verify_cache(alternate["output_root"], alternate["room_cache"])["status"], "PASS")
+        # Execution knobs do not invalidate already verified teacher targets.
+        self.assertEqual(build(dict(alternate, teacher_batch_size=4, aggregation_device="auto")), result)
+
+    def test_tensor_accumulation_and_chunked_writer_match_numpy(self):
+        self._add_empty_registered_view()
+        build(self.scene)
+        alternate = dict(self.scene, output_root=str(self.tmp_path / "tensor-targets"))
+
+        def tensor_sums(config, n, channels):
+            return torch.zeros(n, channels, dtype=torch.float32)
+
+        with patch("aligned_data.pipeline._allocate_sums", tensor_sums):
+            build(alternate)
+        for name in ("teacher_features.npy", "point_ids.npy", "view_counts.npy", "valid_mask.npy"):
+            np.testing.assert_array_equal(np.load(Path(alternate["output_root"]) / name),
+                                          np.load(Path(self.scene["output_root"]) / name))
+        self.assertEqual(verify_cache(alternate["output_root"], alternate["room_cache"])["status"], "PASS")
+
+    def test_teacher_batch_oom_fails_before_writing_any_batch_maps(self):
+        build_geometry(self.scene)
+        with patch("aligned_data.pipeline.extract_maps", side_effect=torch.cuda.OutOfMemoryError("fixture")):
+            with self.assertRaisesRegex(RuntimeError, "lower teacher_batch_size"):
+                build_features(dict(self.scene, teacher_batch_size=2))
+        output = Path(self.scene["output_root"])
+        self.assertEqual(list((output / "feature_maps").iterdir()), [])
+        self.assertFalse((output / "metadata.json").exists())
+        self.assertFalse((output / "teacher_features.npy").exists())
+
     def test_cuda_projector_is_reused_per_room_and_released_before_features(self):
         events, references = [], []
 

@@ -77,11 +77,13 @@ class GeometryDeviceTests(unittest.TestCase):
         args = ["cache-all"]
         for name in ("raw-root", "registered-root", "room-cache-root", "output-root", "torch-hub"):
             args.extend(["--" + name, str(self.root / name)])
-        args.extend(["--device", "cpu", "--geometry-device", "cuda:2"])
+        args.extend(["--device", "cpu", "--geometry-device", "cuda:2", "--teacher-batch-size", "4",
+                     "--aggregation-device", "auto", "--areas", "1", "2", "3", "4", "6"])
         with contextlib.redirect_stdout(io.StringIO()), \
                 patch("aligned_data.full.cache_all", return_value={}) as build:
             main(args)
-        self.assertEqual(build.call_args.kwargs, dict(device="cpu", geometry_device="cuda:2"))
+        self.assertEqual(build.call_args.kwargs, dict(device="cpu", geometry_device="cuda:2",
+                         teacher_batch_size=4, aggregation_device="auto", areas=[1, 2, 3, 4, 6]))
 
 
 if __name__ == "__main__":

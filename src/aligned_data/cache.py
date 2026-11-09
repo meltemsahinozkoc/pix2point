@@ -1,19 +1,12 @@
 """Memory-mapped teacher targets indexed by original S3DIS room point IDs."""
 from pathlib import Path, PurePosixPath
-import hashlib
 import json
 import re
 import numpy as np
 
+from .config import sha256 as _sha256, _validation_state
+
 _SOURCE_FILES = {"xyz.npy", "rgb.npy", "labels.npy", "instance.npy"}
-
-
-def _sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(2 ** 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _hash_is_valid(value):
@@ -123,6 +116,13 @@ class AlignedTeacherCache:
         for name, expected in digests.items():
             if not _hash_is_valid(expected) or _sha256(self.root / name) != expected.lower():
                 raise ValueError(f"Cache artifact {name} SHA256 mismatch")
+        # Hashes above check each current file identity, even on a session hit.
+        # Constructor checks (IDs, masks, counts and shapes) still always run.
+        state = _validation_state.get()
+        key = (self.root.resolve(), self.num_points, self.feature_dim,
+               tuple(sorted((name, digest.lower()) for name, digest in digests.items())))
+        if state is not None and key in state["feature_checks"]:
+            return state["feature_checks"][key]
         max_norm_error = 0.0
         for start in range(0, self.num_points, 8192):
             sl = slice(start, start + 8192)
@@ -137,6 +137,8 @@ class AlignedTeacherCache:
                 max_norm_error = max(max_norm_error, error)
         if max_norm_error >= .001:
             raise ValueError(f"Teacher features are not L2 normalized: error {max_norm_error}")
+        if state is not None:
+            state["feature_checks"][key] = max_norm_error
         return max_norm_error
 
 

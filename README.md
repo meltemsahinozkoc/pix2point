@@ -30,6 +30,8 @@ bash scripts/run_cached_pipeline.sh all --config pipeline.env
 |---|---|
 | `DB_ROOT` **required** | Replace `/path/to/your/DB` with your absolute storage path. |
 | `TEST_AREA` | Held-out area `1`–`6`; default `5` gives a **204-room training pool / 68 held-out rooms**. |
+| `CACHE_AREAS` | `train` (default) caches the five training Areas; `all` builds a shared cache for six-fold experiments. All 272 source rooms are prepared in either case. |
+| `TEACHER_BATCH_SIZE`, `AGGREGATION_DEVICE` | Default `4`, `auto`: batch DINOv2 images and accumulate on GPU when memory permits; otherwise accumulate on CPU. Lower the batch size if teacher inference runs out of memory. |
 | `LABEL_PERCENT`, `SUBSET_SEED` | `25` or `100`; shared subset seed. Area 5 uses **51 or 204 labeled rooms**. Distillation uses the same pool in both cases. |
 | `GPU_ID` | One physical GPU; processes see it as `cuda:0`. |
 | `RUN_NAME` | A fresh experiment/fold name; outputs go under `DB_ROOT/pix2point-runs`. |
@@ -47,8 +49,10 @@ bash scripts/run_cached_pipeline.sh all --config pipeline.env
 | `distill` / `finetune` / `scratch` | One training stage; add `--resume` for its existing launcher run |
 | `evaluate` | Full-point evaluation of both selected supervised checkpoints |
 
-For direct `python -m aligned_data cache-all` runs, add `--geometry-device cuda:0`
-to project points on the GPU; the default is `cpu`. Teacher extraction still uses `--device`.
+The full preset uses GPU geometry. Direct `python -m aligned_data cache-all` runs
+keep CPU geometry/aggregation and batch size 1 by default; add
+`--geometry-device cuda:0 --teacher-batch-size 4 --aggregation-device auto` to opt in.
+`--areas 1 2 3 4 6` limits teacher generation; omitting it processes all Areas.
 
 ## Protocol and code
 
