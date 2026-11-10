@@ -16,7 +16,7 @@ class FullRoomEvaluator(HookBase):
     def after_epoch(self):
         cfg = self.trainer.cfg
         dataset = S3DISRoomFragments(**{k:v for k,v in cfg.data.test.items() if k!='type'})
-        role = 'area5_validation' if cfg.final_contract['protocol']=='s3dis_area5_reference' else 'legacy_validation'
+        role = 'area5_validation' if isinstance(cfg.final_contract['protocol'], dict) and cfg.final_contract['protocol'].get('name')=='s3dis-area-holdout' else 'legacy_validation'
         result = evaluate(self.trainer.model,dataset,contract=cfg.final_contract,role=role)
         result['epoch'] = self.trainer.epoch+1
         with (Path(cfg.save_path)/(role+'.jsonl')).open('a') as stream:

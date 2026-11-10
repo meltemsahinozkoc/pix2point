@@ -1,13 +1,48 @@
 """Recompute explicit confusion-matrix metrics from official tester predictions."""
+import hashlib
 import json
 from pathlib import Path
 import numpy as np
+from .protocol import evaluation_policy, sha256, validate_evaluation_context
+from .splits import CLASS_NAMES, validate_room_inventory, validate_split
+
+
+def _area_holdout_evidence(cfg, dataset, names, classes):
+    split_path = getattr(dataset, "split_path", None)
+    if split_path is None:
+        return None
+    raw = Path(split_path).read_bytes()
+    manifest = json.loads(raw)
+    if "protocol" not in manifest:
+        return None
+    validate_split(manifest, require_class_names=True)
+    protocol = manifest["protocol"]
+    if getattr(dataset, "split", None) not in ("val", "test"):
+        raise ValueError("Area-holdout metrics require a validation or test dataset")
+    validate_room_inventory(dataset.room_ids, areas=[protocol["test_area"]])
+    if names != CLASS_NAMES or classes != len(CLASS_NAMES):
+        raise ValueError("Area-holdout metrics require the fixed S3DIS class order")
+    context = validate_evaluation_context(getattr(cfg, "evaluation_context", None))
+    if cfg.seed != dataset.seed or dataset.smoke_max_points is not None:
+        raise ValueError("Benchmark evaluation requires matching seeds and all original points")
+    actual_policy = evaluation_policy(cfg.seed, dataset.max_points, dataset.block_size)
+    if context["evaluation_policy"] != actual_policy:
+        raise ValueError("Evaluation policy differs from the resolved dataset settings")
+    split_digest = hashlib.sha256(raw).hexdigest()
+    if context["training_split_sha256"] != split_digest:
+        raise ValueError("Evaluation split differs from the checkpoint training split")
+    if sha256(cfg.weight) != context["checkpoint_sha256"]:
+        raise ValueError("Evaluation checkpoint SHA256 differs from its verified context")
+    return dict(schema_version=1, protocol=protocol, split_sha256=split_digest,
+                class_names=list(CLASS_NAMES), evaluation_context=context, evaluation_split=dataset.split,
+                source_rooms={room: manifest["source_rooms"][room] for room in dataset.room_ids})
 
 
 def summarize_predictions(cfg, dataset):
     root = Path(cfg.save_path)
     names = list(cfg.data.names)
     classes = int(cfg.data.num_classes)
+    evidence = _area_holdout_evidence(cfg, dataset, names, classes)
     confusion = np.zeros((classes, classes), dtype=np.int64)
     rooms = []
     for i, room in enumerate(dataset.room_ids):
@@ -15,6 +50,14 @@ def summarize_predictions(cfg, dataset):
         if not (source / "labels.npy").is_file():
             source = Path(dataset.room_cache_root) / room
         labels = np.load(source / "labels.npy", mmap_mode="r", allow_pickle=False)
+        if evidence is not None:
+            expected = evidence["source_rooms"][room]
+            if (sha256(source / "metadata.json") != expected["metadata_sha256"]
+                    or len(labels) != expected["num_points"]
+                    or sha256(source / "labels.npy") != expected["cache_sha256"]["labels.npy"]):
+                raise ValueError(f"Evaluation source identity or expected point count differs: {room}")
+            if labels.ndim != 1 or labels.dtype.kind not in "iu" or np.any((labels < 0) | (labels >= classes)):
+                raise ValueError(f"Area-holdout metrics require every original S3DIS label: {room}")
         prediction = np.load(root / "result" / (dataset.get_data_name(i) + "_pred.npy"), allow_pickle=False)
         # Independently prove the fragment list covers every original point once.
         sample = dataset[i]
@@ -51,5 +94,7 @@ def summarize_predictions(cfg, dataset):
                   per_class_iou=dict(zip(names, iou.tolist())), confusion_matrix=confusion.tolist(),
                   rooms=rooms, evaluated_points=int(confusion.sum()),
                   checkpoint=str(cfg.weight), absent_class_policy="zero in miou_13; excluded in miou_present")
+    if evidence is not None:
+        result.update(evidence)
     (root / "metrics.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

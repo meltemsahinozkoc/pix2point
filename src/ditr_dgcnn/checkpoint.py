@@ -103,6 +103,17 @@ class CachedEncoderLoader(HookBase):
 def validate_encoder_contract(source, target):
     if not source or source.get("stage") != "pretrain":
         raise ValueError("Final fine-tuning requires a provenance-bearing pretrained encoder")
-    for key in ("protocol", "split_train", "pretrain_rooms", "benchmark", "condition", "backbone", "seed", "inputs", "study_sha256"):
+    source_protocol, target_protocol = source.get("protocol"), target.get("protocol")
+    if isinstance(source_protocol, dict) and isinstance(target_protocol, dict):
+        source_protocol = {k:v for k,v in source_protocol.items() if k != "label_budget"}
+        target_protocol = {k:v for k,v in target_protocol.items() if k != "label_budget"}
+    if source_protocol != target_protocol:
+        raise ValueError("Encoder protocol mismatch: protocol")
+    for key in ("split_train", "pretrain_rooms", "benchmark", "condition", "backbone", "seed", "inputs", "study_sha256"):
         if source.get(key) != target.get(key):
             raise ValueError(f"Encoder protocol mismatch: {key}")
+    source_rooms = source.get("cache_identities", {}).get("sources", {})
+    target_rooms = target.get("cache_identities", {}).get("sources", {})
+    for room in source_rooms.keys() & target_rooms.keys():
+        if source_rooms[room] != target_rooms[room]:
+            raise ValueError(f"Encoder source identity mismatch: {room}")

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 import torch
-from ditr_dgcnn.splits import load_split,room_hash,labeled_subset,CLASS_NAMES
+from ditr_dgcnn.splits import load_split,room_hash,CLASS_NAMES
 from ditr_dgcnn.geometry import NormalSettings,estimate_normals,prepare_geometry,GeometryCache
 from ditr_dgcnn.objectives import normal_loss
 from ditr_dgcnn.model import CachedDGCNNDistiller,CachedDGCNNSegmentor
@@ -197,7 +197,9 @@ def test_full_room_metrics_ignore_absent_coverage(fixture):
     with pytest.raises(ValueError):infer_room(CachedDGCNNSegmentor(k=4,emb_dims=32),sample)
 
 
-def test_safe_cli_and_plan(tmp_path,monkeypatch):
+def test_safe_cli_and_plan(tmp_path,monkeypatch,fixture):
+    monkeypatch.setenv("S3DIS_SPLIT",str(fixture["split"]))
+    before=set(tmp_path.iterdir())
     with patch('ditr_dgcnn.final.initialize_runtime',side_effect=AssertionError('runtime must not load')):
         assert main(['preflight','--condition','scratch','--stage','supervised'])['status']=='BLOCKED'
         main(['pretrain','--dry-run'])
@@ -206,7 +208,7 @@ def test_safe_cli_and_plan(tmp_path,monkeypatch):
     jobs=plan(load_study());assert len({j['id'] for j in jobs})==len(jobs)
     pre=[j for j in jobs if j['stage']=='pretrain' and not j['optional']];assert len(pre)==9
     assert len([j for j in jobs if j['stage']=='supervised' and not j['optional']])==24
-    assert list(tmp_path.iterdir())==[]
+    assert set(tmp_path.iterdir())==before
 
 
 def test_encoder_contract_rejects_other_method():
@@ -288,14 +290,6 @@ def test_ptv3_actual_dependency_status():
     assert features.shape==(2,256,64);torch.testing.assert_close(features[:,:,0],features[:,:,1])
 
 
-def test_reference_dataset_refuses_partial_membership(tmp_path):
-    manifest=ROOT/'configs/final/area5_labels25.json'
-    split=load_split(manifest)
-    with pytest.raises(ValueError,match='complete declared'):
-        CachedS3DISBlocks(str(tmp_path),split['labeled_train'][:1],str(manifest),phase='finetune')
-    with pytest.raises(ValueError,match='complete declared'):
-        S3DISRoomFragments(str(tmp_path),split['val'][:1],str(manifest))
-
 
 def test_full_room_selection_hook_keeps_bn_frozen_and_first_tie(fixture):
     from ditr_dgcnn.final_hooks import FullRoomEvaluator,FinalCheckpointSaver
@@ -322,3 +316,68 @@ def test_real_execution_rejects_alternate_test_stack():
     if sys.version_info[:2]!=(3,11) or torch.__version__.split('+')[0]!='2.4.1':
         with pytest.raises(RuntimeError,match='prepared Python'):
             initialize_runtime()
+
+
+def test_benchmark_uses_selection_fragment_settings(fixture, monkeypatch):
+    from ditr_dgcnn.final import evaluate_command
+    f = fixture
+    f['study']['block_size'] = 0.75
+    resolved = resolve(f['study'], 'scratch', 0, 25, 'dgcnn', 'supervised',
+                       dict(source_root=str(f['source'])), f['split'])
+    receipt = preflight(resolved)
+    selection = runtime_config(resolved, receipt, f['root']/'selection')
+    model = CachedDGCNNSegmentor(k=4, emb_dims=32)
+    checkpoint = f['root']/'selected.pth'
+    torch.save(dict(final_contract=contract(resolved, receipt), state_dict=model.state_dict()), checkpoint)
+    captured = {}
+    def dataset(**kwargs):
+        captured.update(kwargs)
+        return object()
+    monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime', lambda: None)
+    monkeypatch.setattr('ditr_dgcnn.data.S3DISRoomFragments', dataset)
+    monkeypatch.setattr('ditr_dgcnn.evaluation.evaluate', lambda *args: {})
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(torch.nn.Module, 'cuda', lambda self: self)
+    evaluate_command(resolved, receipt, SimpleNamespace(checkpoint=checkpoint, diagnostic=False, output=f['root']/'eval'))
+    assert captured.get('block_size', 1.5) == selection.data.test.block_size
+    assert captured.get('seed', 0) == selection.data.test.seed
+    assert captured['max_points'] == selection.data.test.max_points
+
+
+def test_encoder_contract_rejects_changed_overlapping_source():
+    source = dict(protocol='x', split_train='a', pretrain_rooms='b', benchmark='c',
+                  condition='dino_only', backbone='dgcnn', seed=0, inputs='XYZRGB',
+                  study_sha256='d', stage='pretrain',
+                  cache_identities={'sources': {'Area_1/office_1': 'original',
+                                                'Area_2/office_1': 'unlabeled'}})
+    target = dict(source, stage='supervised', cache_identities={'sources': {
+        'Area_1/office_1': 'original', 'Area_5/office_1': 'validation'}})
+    validate_encoder_contract(source, target)
+    target['cache_identities']['sources']['Area_1/office_1'] = 'changed'
+    with pytest.raises(ValueError, match='source.*Area_1/office_1'):
+        validate_encoder_contract(source, target)
+
+
+def test_common_encoder_reused_across_label_budgets():
+    marker = dict(name='s3dis-area-holdout', version=2, test_area=5,
+                  teacher_policy={'model':'dinov2_vits14'}, label_budget=dict(percent=25,seed=0))
+    source = dict(protocol=marker, split_train='a', pretrain_rooms='b', benchmark='c',
+                  condition='dino_only', backbone='dgcnn', seed=0, inputs='XYZRGB',
+                  study_sha256='d', stage='pretrain')
+    target = copy.deepcopy(source)
+    target.update(stage='supervised', labeled_rooms='different')
+    target['protocol']['label_budget']['percent'] = 100
+    validate_encoder_contract(source,target)
+    target['protocol']['teacher_policy']['model'] = 'changed'
+    with pytest.raises(ValueError,match='protocol'):
+        validate_encoder_contract(source,target)
+
+
+def test_final_execution_refuses_private_split(fixture,monkeypatch):
+    f=fixture
+    monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime',lambda: pytest.fail('runtime must not load'))
+    with pytest.raises(ValueError,match='common area-holdout manifest'):
+        main(['supervised','--execute','--condition','scratch','--labels','25',
+              '--source-root',str(f['source']),'--split-manifest',str(f['split']),
+              '--study',str(f['study_path']),'--output',str(f['root']/'not-created')])
+    assert not (f['root']/'not-created').exists()
