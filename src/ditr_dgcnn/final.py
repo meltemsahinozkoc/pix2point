@@ -104,7 +104,8 @@ def evaluate_command(resolved,receipt,args):
     model.cuda().eval()
     split=resolved['split']
     dataset=S3DISRoomFragments(room_cache_root=resolved['paths']['source_root'],rooms=['Area_1/office_10'] if args.diagnostic else split['test'],
-                              split_path=resolved['split_path'],split='diagnostic' if args.diagnostic else 'test',max_points=2048)
+                              split_path=resolved['split_path'],split='diagnostic' if args.diagnostic else 'test',max_points=2048,
+                              block_size=resolved['study']['block_size'],seed=0)
     from .cache import sha256
     identity=dict(checkpoint_contract,checkpoint_sha256=sha256(args.checkpoint))
     return evaluate(model,dataset,args.output,identity,'training_room_diagnostic' if args.diagnostic else 'area5_benchmark_after_selection')

@@ -77,3 +77,33 @@ class TrainerSkipTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+def test_epoch_resume_preserves_shuffle_and_model_rng():
+    from torch.utils.data import DataLoader, TensorDataset
+
+    def make_trainer():
+        instance = object.__new__(CachedTrainer)
+        dataset = TensorDataset(torch.arange(12))
+        dataset.deterministic_epoch = True
+        instance.train_loader = DataLoader(dataset, batch_size=3, shuffle=True,
+                                          num_workers=1, persistent_workers=True)
+        instance.start_epoch = 1
+        instance.cfg = SimpleNamespace(resume=True)
+        return instance
+
+    torch.manual_seed(7)
+    uninterrupted = make_trainer()
+    list(uninterrupted.train_loader)
+    checkpoint_rng = torch.get_rng_state()
+    expected = list(uninterrupted.train_loader)
+    expected_model_rng = torch.rand(5)
+    resumed = make_trainer()
+    torch.set_rng_state(checkpoint_rng)
+    with patch.object(Trainer, 'before_train'):
+        resumed.before_train()
+    actual = list(resumed.train_loader)
+    actual_model_rng = torch.rand(5)
+    for a, b in zip(actual, expected):
+        torch.testing.assert_close(a[0], b[0], rtol=0, atol=0)
+    torch.testing.assert_close(actual_model_rng, expected_model_rng, rtol=0, atol=0)

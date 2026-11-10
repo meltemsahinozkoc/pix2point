@@ -27,6 +27,12 @@ class CachedTrainer(Trainer):
 
     def before_train(self):
         super().before_train()
+        if (self.cfg.resume and self.start_epoch > 0
+                and getattr(self.train_loader.dataset, "deterministic_epoch", False)):
+            # Restarting workers draws a base seed that persistent workers would
+            # not draw. Keep that extra draw out of sampler/model RNG state.
+            self.train_loader.generator = torch.Generator()
+            self.train_loader.generator.set_state(torch.get_rng_state())
         if hasattr(self.train_loader.dataset, "set_epoch"):
             self.train_loader.dataset.set_epoch(self.start_epoch)
 

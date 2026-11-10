@@ -322,3 +322,43 @@ def test_real_execution_rejects_alternate_test_stack():
     if sys.version_info[:2]!=(3,11) or torch.__version__.split('+')[0]!='2.4.1':
         with pytest.raises(RuntimeError,match='prepared Python'):
             initialize_runtime()
+
+
+def test_benchmark_uses_selection_fragment_settings(fixture, monkeypatch):
+    from ditr_dgcnn.final import evaluate_command
+    f = fixture
+    f['study']['block_size'] = 0.75
+    resolved = resolve(f['study'], 'scratch', 0, 25, 'dgcnn', 'supervised',
+                       dict(source_root=str(f['source'])), f['split'])
+    receipt = preflight(resolved)
+    selection = runtime_config(resolved, receipt, f['root']/'selection')
+    model = CachedDGCNNSegmentor(k=4, emb_dims=32)
+    checkpoint = f['root']/'selected.pth'
+    torch.save(dict(final_contract=contract(resolved, receipt), state_dict=model.state_dict()), checkpoint)
+    captured = {}
+    def dataset(**kwargs):
+        captured.update(kwargs)
+        return object()
+    monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime', lambda: None)
+    monkeypatch.setattr('ditr_dgcnn.data.S3DISRoomFragments', dataset)
+    monkeypatch.setattr('ditr_dgcnn.evaluation.evaluate', lambda *args: {})
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(torch.nn.Module, 'cuda', lambda self: self)
+    evaluate_command(resolved, receipt, SimpleNamespace(checkpoint=checkpoint, diagnostic=False, output=f['root']/'eval'))
+    assert captured.get('block_size', 1.5) == selection.data.test.block_size
+    assert captured.get('seed', 0) == selection.data.test.seed
+    assert captured['max_points'] == selection.data.test.max_points
+
+
+def test_encoder_contract_rejects_changed_overlapping_source():
+    source = dict(protocol='x', split_train='a', pretrain_rooms='b', benchmark='c',
+                  condition='dino_only', backbone='dgcnn', seed=0, inputs='XYZRGB',
+                  study_sha256='d', stage='pretrain',
+                  cache_identities={'sources': {'Area_1/office_1': 'original',
+                                                'Area_2/office_1': 'unlabeled'}})
+    target = dict(source, stage='supervised', cache_identities={'sources': {
+        'Area_1/office_1': 'original', 'Area_5/office_1': 'validation'}})
+    validate_encoder_contract(source, target)
+    target['cache_identities']['sources']['Area_1/office_1'] = 'changed'
+    with pytest.raises(ValueError, match='source.*Area_1/office_1'):
+        validate_encoder_contract(source, target)

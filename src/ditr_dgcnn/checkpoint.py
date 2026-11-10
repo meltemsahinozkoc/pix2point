@@ -106,3 +106,8 @@ def validate_encoder_contract(source, target):
     for key in ("protocol", "split_train", "pretrain_rooms", "benchmark", "condition", "backbone", "seed", "inputs", "study_sha256"):
         if source.get(key) != target.get(key):
             raise ValueError(f"Encoder protocol mismatch: {key}")
+    source_rooms = source.get("cache_identities", {}).get("sources", {})
+    target_rooms = target.get("cache_identities", {}).get("sources", {})
+    for room in source_rooms.keys() & target_rooms.keys():
+        if source_rooms[room] != target_rooms[room]:
+            raise ValueError(f"Encoder source identity mismatch: {room}")
