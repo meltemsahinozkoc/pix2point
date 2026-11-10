@@ -1,5 +1,7 @@
 # Cached pipeline implementation review
 
+Split integration update: the researcher subsequently replaced the custom final manifests with Nick’s common main protocol. The split descriptions below record the audited pre-integration state; current behavior and migration are documented in [shared split setup](../final-common-split.md).
+
 Reviewed `mso/final` at `8263a4c` in isolated branch `review/final-cached-pipeline`. Local `main` (`b3034f8`), remote main (`61549c9`), and `perf/cache-throughput` (`9657eef`) were inspected read-only. The original worktree's requirements.txt edit was preserved. Two review-repair rounds were used: independent spec/engineering/science review and reproduction, followed by fresh review and verification. Two scientific audit passes are recorded in the [scientific validity matrix](2026-11-10-scientific-validity.md).
 
 ## Verified defects repaired

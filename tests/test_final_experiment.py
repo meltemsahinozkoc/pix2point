@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 import torch
-from ditr_dgcnn.splits import load_split,room_hash,labeled_subset,CLASS_NAMES
+from ditr_dgcnn.splits import load_split,room_hash,CLASS_NAMES
 from ditr_dgcnn.geometry import NormalSettings,estimate_normals,prepare_geometry,GeometryCache
 from ditr_dgcnn.objectives import normal_loss
 from ditr_dgcnn.model import CachedDGCNNDistiller,CachedDGCNNSegmentor
@@ -197,7 +197,9 @@ def test_full_room_metrics_ignore_absent_coverage(fixture):
     with pytest.raises(ValueError):infer_room(CachedDGCNNSegmentor(k=4,emb_dims=32),sample)
 
 
-def test_safe_cli_and_plan(tmp_path,monkeypatch):
+def test_safe_cli_and_plan(tmp_path,monkeypatch,fixture):
+    monkeypatch.setenv("S3DIS_SPLIT",str(fixture["split"]))
+    before=set(tmp_path.iterdir())
     with patch('ditr_dgcnn.final.initialize_runtime',side_effect=AssertionError('runtime must not load')):
         assert main(['preflight','--condition','scratch','--stage','supervised'])['status']=='BLOCKED'
         main(['pretrain','--dry-run'])
@@ -206,7 +208,7 @@ def test_safe_cli_and_plan(tmp_path,monkeypatch):
     jobs=plan(load_study());assert len({j['id'] for j in jobs})==len(jobs)
     pre=[j for j in jobs if j['stage']=='pretrain' and not j['optional']];assert len(pre)==9
     assert len([j for j in jobs if j['stage']=='supervised' and not j['optional']])==24
-    assert list(tmp_path.iterdir())==[]
+    assert set(tmp_path.iterdir())==before
 
 
 def test_encoder_contract_rejects_other_method():
@@ -288,14 +290,6 @@ def test_ptv3_actual_dependency_status():
     assert features.shape==(2,256,64);torch.testing.assert_close(features[:,:,0],features[:,:,1])
 
 
-def test_reference_dataset_refuses_partial_membership(tmp_path):
-    manifest=ROOT/'configs/final/area5_labels25.json'
-    split=load_split(manifest)
-    with pytest.raises(ValueError,match='complete declared'):
-        CachedS3DISBlocks(str(tmp_path),split['labeled_train'][:1],str(manifest),phase='finetune')
-    with pytest.raises(ValueError,match='complete declared'):
-        S3DISRoomFragments(str(tmp_path),split['val'][:1],str(manifest))
-
 
 def test_full_room_selection_hook_keeps_bn_frozen_and_first_tie(fixture):
     from ditr_dgcnn.final_hooks import FullRoomEvaluator,FinalCheckpointSaver
@@ -362,3 +356,28 @@ def test_encoder_contract_rejects_changed_overlapping_source():
     target['cache_identities']['sources']['Area_1/office_1'] = 'changed'
     with pytest.raises(ValueError, match='source.*Area_1/office_1'):
         validate_encoder_contract(source, target)
+
+
+def test_common_encoder_reused_across_label_budgets():
+    marker = dict(name='s3dis-area-holdout', version=2, test_area=5,
+                  teacher_policy={'model':'dinov2_vits14'}, label_budget=dict(percent=25,seed=0))
+    source = dict(protocol=marker, split_train='a', pretrain_rooms='b', benchmark='c',
+                  condition='dino_only', backbone='dgcnn', seed=0, inputs='XYZRGB',
+                  study_sha256='d', stage='pretrain')
+    target = copy.deepcopy(source)
+    target.update(stage='supervised', labeled_rooms='different')
+    target['protocol']['label_budget']['percent'] = 100
+    validate_encoder_contract(source,target)
+    target['protocol']['teacher_policy']['model'] = 'changed'
+    with pytest.raises(ValueError,match='protocol'):
+        validate_encoder_contract(source,target)
+
+
+def test_final_execution_refuses_private_split(fixture,monkeypatch):
+    f=fixture
+    monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime',lambda: pytest.fail('runtime must not load'))
+    with pytest.raises(ValueError,match='common area-holdout manifest'):
+        main(['supervised','--execute','--condition','scratch','--labels','25',
+              '--source-root',str(f['source']),'--split-manifest',str(f['split']),
+              '--study',str(f['study_path']),'--output',str(f['root']/'not-created')])
+    assert not (f['root']/'not-created').exists()

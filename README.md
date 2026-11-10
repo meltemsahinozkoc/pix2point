@@ -74,3 +74,7 @@ The supplied split has **18 Area 3 training rooms and 5 validation rooms**. Gene
 | `src/ditr_dgcnn/{metrics.py,_vendor/}`, `configs/cached_dgcnn/` | Metrics, source provenance, split and shared stage settings |
 
 Keep data, weights and run outputs outside Git. For earlier results, team details and deadlines, see the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).
+
+## Final study: shared main split
+
+All final conditions use Nick’s `s3dis-area-holdout` v2 manifest from main at `61549c9`. Set `S3DIS_SPLIT` or pass `--split-manifest`; private final-study manifests are removed. The 25% subset uses the shared hash ranking with subset seed 0. See [shared split setup](docs/final-common-split.md) for generation, reuse, and migration. The older cached launcher described above remains the Area-3 smoke workflow.

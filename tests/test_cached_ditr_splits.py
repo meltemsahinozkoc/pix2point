@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ditr_dgcnn.splits import CLASS_NAMES, load_split
+from ditr_dgcnn.splits import CLASS_NAMES, load_split, select_labeled_rooms
 
 
 class SplitTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class SplitTests(unittest.TestCase):
         legacy = dict(train=self.manifest["train_pool"], val=self.manifest["val"])
         actual = load_split(self.write(legacy))
         self.assertEqual(actual, dict(train_pool=legacy["train"], val=legacy["val"],
-                                      test=[], distill_train=legacy["train"]))
+                                      test=[], distill_train=legacy["train"], labeled_train=legacy["train"]))
 
     def test_explicit_distillation_subset_preserves_supervised_pool(self):
         manifest = dict(self.manifest, distill_train=["Area_3/office_10"])
@@ -40,11 +40,11 @@ class SplitTests(unittest.TestCase):
                 load_split(self.write(value))
 
     def test_all_groups_reject_bad_list_types_and_members(self):
-        for field in ("train_pool", "val", "test", "distill_train"):
+        for field in ("train_pool", "val", "test", "distill_train", "labeled_train"):
             for value in (None, "Area_5/office_1", [None], [["Area_5/office_1"]], [1]):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     load_split(self.write(dict(self.manifest, **{field: value})))
-        for field in ("train_pool", "val", "distill_train"):
+        for field in ("train_pool", "val", "distill_train", "labeled_train"):
             with self.subTest(empty=field), self.assertRaises(ValueError):
                 load_split(self.write(dict(self.manifest, **{field: []})))
 
@@ -55,7 +55,7 @@ class SplitTests(unittest.TestCase):
                 load_split(self.write(dict(self.manifest, test=[room])))
 
     def test_duplicates_and_heldout_overlap_rejected(self):
-        for field in ("train_pool", "val", "test", "distill_train"):
+        for field in ("train_pool", "val", "test", "distill_train", "labeled_train"):
             room = self.manifest.get(field, self.manifest["train_pool"])[0]
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "duplicate"):
                 load_split(self.write(dict(self.manifest, **{field: [room, room]})))
@@ -68,6 +68,20 @@ class SplitTests(unittest.TestCase):
     def test_distillation_cannot_include_a_heldout_room(self):
         with self.assertRaisesRegex(ValueError, "subset"):
             load_split(self.write(dict(self.manifest, distill_train=self.manifest["test"])))
+
+    def test_labeled_subset_cannot_include_a_heldout_room(self):
+        with self.assertRaisesRegex(ValueError, "subset"):
+            load_split(self.write(dict(self.manifest, labeled_train=self.manifest["test"])))
+
+    def test_label_selection_is_order_independent_and_rounds_up(self):
+        rooms = [f"Area_1/office_{i}" for i in range(1, 6)]
+        selected = select_labeled_rooms(rooms, 25, 13)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(selected, select_labeled_rooms(rooms[::-1], 25, 13))
+        self.assertEqual(select_labeled_rooms(rooms), sorted(rooms))
+        for percent, seed in ((0, 0), (50, 0), (True, 0), (25, -1), (25, True)):
+            with self.subTest(percent=percent, seed=seed), self.assertRaises(ValueError):
+                select_labeled_rooms(rooms, percent, seed)
 
     def test_class_order_optional_but_always_checked_when_supplied(self):
         missing = {key: value for key, value in self.manifest.items() if key != "class_names"}

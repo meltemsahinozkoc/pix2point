@@ -157,6 +157,8 @@ def main(argv=None):
                              cfg['split']['distill_train'],NormalSettings(**study['normal_settings']))
         return
     if not args.output: parser.error('--output is required')
+    if args.operation in ('pretrain','supervised','evaluate') and not isinstance(cfg['split'].get('protocol'),dict):
+        raise ValueError('Final experiments require the common area-holdout manifest from ditr_dgcnn.protocol')
     if args.operation in ('pretrain','supervised'): return train(cfg,receipt,args)
     if args.operation=='evaluate':
         if not args.checkpoint: parser.error('--checkpoint is required')

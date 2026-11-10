@@ -1,5 +1,7 @@
 # Scientific validity review of the final cached pipeline
 
+Split integration update: the researcher subsequently replaced the custom final manifests with Nick’s common main protocol. The split descriptions below record the audited pre-integration state; current behavior and migration are documented in [shared split setup](../final-common-split.md).
+
 The reviewed implementation supports a controlled study of DINO and geometric pretraining under a fixed downstream schedule. It does not yet supply empirical evidence that either improves segmentation. The declared Area-5 result is selected on Area 5 itself, and must be reported with that qualification. This review preserves the declared splits, objectives, metrics and budgets.
 
 Pass 1 inspected `mso/final` at `8263a4c`, its preserved sampler and models, and the external preprocessing source pinned to `2bcba889`. Synthetic checks establish implementation properties; they do not certify the real room/image registration or research results.
