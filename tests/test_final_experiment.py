@@ -373,11 +373,17 @@ def test_common_encoder_reused_across_label_budgets():
         validate_encoder_contract(source,target)
 
 
-def test_final_execution_refuses_private_split(fixture,monkeypatch):
+@pytest.mark.parametrize('operation,condition,extra', [
+    ('pretrain', 'dino_only', []),
+    ('supervised', 'scratch', []),
+    ('evaluate', 'scratch', ['--confirm-benchmark']),
+])
+def test_final_execution_refuses_private_split(fixture,monkeypatch,operation,condition,extra):
     f=fixture
     monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime',lambda: pytest.fail('runtime must not load'))
     with pytest.raises(ValueError,match='common area-holdout manifest'):
-        main(['supervised','--execute','--condition','scratch','--labels','25',
+        main([operation,'--execute','--condition',condition,'--labels','25',
               '--source-root',str(f['source']),'--split-manifest',str(f['split']),
-              '--study',str(f['study_path']),'--output',str(f['root']/'not-created')])
+              '--teacher-index',str(f['index']),
+              '--study',str(f['study_path']),'--output',str(f['root']/'not-created')] + extra)
     assert not (f['root']/'not-created').exists()

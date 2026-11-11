@@ -5,7 +5,8 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 usage() {
   cat <<'EOF'
 Usage: run_cached_pipeline.sh STAGE [--config FILE] [--dry-run] [--resume]
-Stages: all, setup, cache, train, distill, finetune, scratch, evaluate
+Stages: all, setup, prepare, cache, split, train, distill, finetune, scratch, evaluate
+prepare/split require the full_s3dis.env.example preset.
 Default config: pipeline.env in this checkout. Copy/edit the supplied example.
 --resume is valid only for one distill, finetune, or scratch stage.
 --dry-run prints commands without creating environments, caches, or run outputs.
@@ -15,7 +16,7 @@ if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
 if [[ "$1" == --help || "$1" == -h ]]; then usage; exit 0; fi
 stage=$1
 shift
-case "$stage" in all|setup|cache|train|distill|finetune|scratch|evaluate) ;; *) usage >&2; exit 2 ;; esac
+case "$stage" in all|setup|prepare|cache|split|train|distill|finetune|scratch|evaluate) ;; *) usage >&2; exit 2 ;; esac
 config="$repo_root/pipeline.env"
 flags=()
 while (($#)); do

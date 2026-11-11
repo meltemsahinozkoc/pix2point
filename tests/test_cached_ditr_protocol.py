@@ -92,6 +92,17 @@ def assets(tmp_path_factory):
     return SimpleNamespace(source=source, index=index_path, rows=records, no_views=no_views)
 
 
+def scoped_index(assets, areas):
+    rows = copy.deepcopy(assets.rows)
+    for row in rows:
+        if int(row["room_id"][5]) not in areas:
+            for field in ("root", "metadata_sha256", "verification_sha256"):
+                row.pop(field, None)
+            row.update(status="NOT_REQUESTED", valid_points=0, coverage=0.0,
+                       reason="Area is outside the requested cache Areas")
+    return dict(schema_version=1, complete=True, requested_areas=areas, rooms=rows)
+
+
 @pytest.fixture(scope="module")
 def manifests(assets):
     return {area: create_protocol(assets.source, assets.index, test_area=area) for area in AREA_COUNTS}
@@ -114,6 +125,48 @@ def test_all_six_folds_have_exact_membership_and_explicit_teacher_exclusions(man
     assert len(manifests[5]["train_pool"]) == 204
     assert len(manifests[5]["test"]) == 68
     assert manifests[5]["distill_exclusions"] == [dict(room_id="Area_3/hallway_5", reason="NO_REGISTERED_VIEWS")]
+
+
+@pytest.mark.parametrize("area", range(1, 7))
+def test_requested_training_areas_preserve_both_budgets_and_full_holdout(assets, manifests, tmp_path, area):
+    index = tmp_path / "index.json"
+    _json(index, scoped_index(assets, [other for other in AREA_COUNTS if other != area]))
+    full = create_protocol(assets.source, index, test_area=area)
+    quarter = create_protocol(assets.source, index, test_area=area, label_percent=25)
+    assert len(full["source_rooms"]) == 272
+    for group in ("train_pool", "test", "val", "distill_train", "distill_exclusions"):
+        assert full[group] == manifests[area][group]
+    assert quarter["distill_train"] == full["distill_train"]
+    assert len(quarter["labeled_train"]) == (len(full["train_pool"]) + 3) // 4
+    assert pretraining_sha256(quarter) == pretraining_sha256(full)
+
+
+def test_unrequested_training_area_cannot_become_a_no_view_exclusion(assets, tmp_path):
+    index = tmp_path / "index.json"
+    _json(index, scoped_index(assets, [1, 2, 3, 4]))
+    for percent in (25, 100):
+        with pytest.raises(ValueError, match="Training room was NOT_REQUESTED"):
+            create_protocol(assets.source, index, test_area=5, label_percent=percent)
+
+
+@pytest.mark.parametrize("change", ["missing-scope", "duplicate-area", "root", "receipt", "missing-reason"])
+def test_unrequested_records_require_honest_scope_and_no_teacher_root(assets, tmp_path, change):
+    value = scoped_index(assets, [1, 2, 3, 4, 6])
+    row = next(row for row in value["rooms"] if row["status"] == "NOT_REQUESTED")
+    if change == "missing-scope":
+        value.pop("requested_areas")
+    elif change == "duplicate-area":
+        value["requested_areas"].append(1)
+    elif change == "root":
+        row["root"] = "/unrequested/teacher"
+    elif change == "receipt":
+        row["metadata_sha256"] = "a" * 64
+    else:
+        row.pop("reason")
+    index = tmp_path / "index.json"
+    _json(index, value)
+    with pytest.raises(ValueError):
+        create_protocol(assets.source, index)
 
 
 def test_both_label_budgets_all_folds_preserve_pretraining(assets, manifests):
@@ -355,6 +408,15 @@ def test_aggregation_pools_counts_and_reports_mean_fold_separately(manifests, tm
     assert (output.read_bytes(), output.stat().st_mtime_ns) == before
 
 
+def test_scoped_teacher_inventory_does_not_weaken_sixfold_identity(assets, manifests, tmp_path):
+    index = tmp_path / "scoped-index.json"
+    _json(index, scoped_index(assets, [1, 2, 3, 4, 6]))
+    mixed = dict(manifests)
+    mixed[5] = create_protocol(assets.source, index)
+    with pytest.raises(ValueError, match="identity differs"):
+        aggregate_metrics(_reports(tmp_path, mixed))
+
+
 def test_aggregation_allows_different_local_paths_and_metadata_receipts(manifests, tmp_path):
     paths = _reports(tmp_path, manifests)
     expected = aggregate_metrics(paths)["pooled_metrics"]
@@ -536,6 +598,22 @@ def _block_dataset(source, split_path, rooms, **options):
     from ditr_dgcnn.data import CachedS3DISBlocks
     return CachedS3DISBlocks(room_cache_root=str(source), split_path=str(split_path),
                             rooms=rooms, npoints=2, samples_per_epoch=1, **options)
+
+
+def test_direct_loader_accepts_scoped_holdout_but_never_skips_requested_uncached_room(assets, tmp_path):
+    index = tmp_path / "index.json"
+    _json(index, scoped_index(assets, [1, 2, 3, 4, 6]))
+    manifest = create_protocol(assets.source, index)
+    split = tmp_path / "split.json"
+    _json(split, manifest)
+    dataset = _block_dataset(assets.source, split, manifest["distill_train"], phase="distill", teacher_index=str(index))
+    assert dataset.room_ids == manifest["distill_train"]
+    assert not dataset.excluded_rooms
+    room = "Area_5/office_2"
+    _json(split, dict(train_pool=[room], val=["Area_1/office_1"], test=[], class_names=CLASS_NAMES))
+    with pytest.raises(ValueError, match="missing or unverified teacher targets"):
+        _block_dataset(assets.source, split, [room], phase="distill", teacher_index=str(index),
+                       allow_missing_teacher_rooms=True)
 
 
 def test_direct_loader_cannot_bypass_full_protocol_label_budget(assets, tmp_path):

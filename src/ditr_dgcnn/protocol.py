@@ -127,7 +127,43 @@ def _source_inventory(source_root):
     return validate_source_rooms(records)
 
 
-def _teacher_inventory(index_path, sources):
+def normalize_cache_areas(areas=None):
+    """Canonical area selection; absent selection preserves the full cache."""
+    if areas is None:
+        return list(AREA_COUNTS)
+    if (not isinstance(areas, (list, tuple)) or not areas
+            or any(type(area) is not int or area not in AREA_COUNTS for area in areas)
+            or len(set(areas)) != len(areas)):
+        raise ValueError("Cache areas must be distinct integers from 1 to 6")
+    return sorted(areas)
+
+
+def validate_teacher_scope(index, required_rooms=()):
+    """Require complete inventory and distinguish unrequested rooms from no views."""
+    areas = normalize_cache_areas(index.get("requested_areas"))
+    rows = index.get("rooms")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Teacher index must contain room records")
+    validate_room_inventory([row.get("room_id") for row in rows])
+    required = set(required_rooms)
+    for row in rows:
+        room, status = row["room_id"], row.get("status")
+        if int(room[5]) in areas:
+            if status not in ("VERIFIED", "NO_REGISTERED_VIEWS"):
+                raise ValueError(f"Requested teacher room is missing or unverified: {room}")
+        else:
+            if (status != "NOT_REQUESTED" or type(row.get("num_views")) is not int or row["num_views"] < 0
+                    or type(row.get("valid_points")) is not int or row["valid_points"] != 0
+                    or row.get("root") is not None or row.get("metadata_sha256") is not None
+                    or row.get("verification_sha256") is not None
+                    or not isinstance(row.get("reason"), str) or not row["reason"].strip()):
+                raise ValueError(f"Invalid NOT_REQUESTED teacher record: {room}")
+            if room in required:
+                raise ValueError(f"Training room was NOT_REQUESTED: {room}")
+    return areas
+
+
+def _teacher_inventory(index_path, sources, required_rooms=()):
     index_path = Path(index_path).expanduser().resolve()
     index, digest = _read_json(index_path)
     if (not isinstance(index, dict) or type(index.get("schema_version")) is not int or index["schema_version"] != 1
@@ -136,7 +172,7 @@ def _teacher_inventory(index_path, sources):
     rows = index["rooms"]
     if any(not isinstance(row, dict) or not isinstance(row.get("room_id"), str) for row in rows):
         raise ValueError("Invalid teacher index room record")
-    validate_room_inventory([row["room_id"] for row in rows])
+    validate_teacher_scope(index, required_rooms)
     records = {row["room_id"]: row for row in rows}
     portable = {}
     for room, row in records.items():
@@ -144,6 +180,9 @@ def _teacher_inventory(index_path, sources):
         if (row.get("source_metadata_sha256") != source["metadata_sha256"]
                 or type(row.get("num_points")) is not int or row["num_points"] != source["num_points"]):
             raise ValueError(f"Teacher index source identity differs: {room}")
+        if row.get("status") == "NOT_REQUESTED":
+            portable[room] = dict(status="NOT_REQUESTED")
+            continue
         if row.get("status") == "NO_REGISTERED_VIEWS":
             if (type(row.get("num_views")) is not int or row["num_views"] != 0
                     or type(row.get("valid_points")) is not int or row["valid_points"] != 0
@@ -200,7 +239,7 @@ def create_protocol(source_root, teacher_index, *, test_area=5, label_percent=10
     train = [room for room in S3DIS_ROOMS if room not in heldout]
     labeled = select_labeled_rooms(train, label_percent, subset_seed)
     sources = _source_inventory(source_root)
-    teacher_digest, portable = _teacher_inventory(teacher_index, sources)
+    teacher_digest, portable = _teacher_inventory(teacher_index, sources, train)
     distill = [room for room in train if portable[room]["status"] == "VERIFIED"]
     if not distill:
         raise ValueError("No selected training room has verified teacher targets")

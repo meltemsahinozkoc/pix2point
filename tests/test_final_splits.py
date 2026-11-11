@@ -3,15 +3,18 @@ import copy
 import json
 from pathlib import Path
 import pytest
-from test_cached_ditr_protocol import assets
+from test_cached_ditr_protocol import assets, scoped_index
 from ditr_dgcnn.protocol import create_protocol
 from ditr_dgcnn.splits import load_split, select_labeled_rooms
 from ditr_dgcnn.final_config import load_study, resolve, preflight, contract, split_path
 
 
-@pytest.fixture
-def common(assets, tmp_path):
+@pytest.fixture(params=['all', 'train'])
+def common(assets, tmp_path, request):
     source, index = assets.source, assets.index
+    if request.param == 'train':
+        index = tmp_path / 'train-area-index.json'
+        index.write_text(json.dumps(scoped_index(assets, [1, 2, 3, 4, 6])))
     manifests = {}
     for budget in (25, 100):
         path = tmp_path / f'area5-label{budget}-subset0.json'
