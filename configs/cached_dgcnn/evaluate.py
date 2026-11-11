@@ -1,4 +1,5 @@
 import os as __os
+import json as __json
 from ditr_dgcnn.splits import load_split as __load_split
 
 _base_ = ["supervised.py"]
@@ -12,3 +13,5 @@ if not __rooms:
 data = dict(test=dict(rooms=__rooms, split=__eval_split))
 weight = __os.environ["SEGMENTATION_CHECKPOINT"]
 save_path = __os.environ["EVAL_RUN"]
+if "EVALUATION_CONTEXT" in __os.environ:
+    evaluation_context = __json.loads(__os.environ["EVALUATION_CONTEXT"])

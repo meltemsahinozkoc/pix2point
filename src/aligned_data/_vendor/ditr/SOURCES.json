@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/RWTHVision/ditr",
+  "revision": "f66d1dadb82e97ded7750567a043e4783305b01c",
+  "files": [
+    {
+      "path": "LICENSE",
+      "url": "https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/LICENSE",
+      "sha256": "5ce539f67d99dc5aa20d40f7c05b6da4f453e008f13f4c5056eb26ae1ebebafb"
+    },
+    {
+      "path": "pointcept/datasets/utils.py",
+      "url": "https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/pointcept/datasets/utils.py",
+      "sha256": "04bf58739bfef5a04d99c0ca33816dc3ddc1d40f64399950a9eb42a98717dd44"
+    },
+    {
+      "path": "pointcept/datasets/preprocessing/s3dis/prepare_raw_data.py",
+      "url": "https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/pointcept/datasets/preprocessing/s3dis/prepare_raw_data.py",
+      "sha256": "99e67acd7793985bae2907cf9e17b45d8735aae0eb2d61313cff9b03e51691e7"
+    },
+    {
+      "path": "pointcept/models/point_transformer_v3/dinov2.py",
+      "url": "https://github.com/RWTHVision/ditr/blob/f66d1dadb82e97ded7750567a043e4783305b01c/pointcept/models/point_transformer_v3/dinov2.py",
+      "sha256": "2208039384c9bd8b5eee13640b36f54a284e285be797f836aa75756e6b8ba9f3"
+    }
+  ]
+}

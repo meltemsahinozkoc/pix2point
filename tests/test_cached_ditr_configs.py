@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "configs/cached_dgcnn"
 
 
-def config(name, tmp_path, *, split_path=None, eval_split=None):
+def config(name, tmp_path, *, split_path=None, eval_split=None, evaluation_context=None):
     # Locate the actual upstream source already supplied on PYTHONPATH by the test command.
     import pointcept
     upstream = Path(pointcept.__file__).resolve().parents[1]
@@ -24,6 +24,8 @@ def config(name, tmp_path, *, split_path=None, eval_split=None):
            "SEGMENTATION_CHECKPOINT": str(tmp_path / "model_best.pth")}
     if eval_split is not None:
         env["EVAL_SPLIT"] = eval_split
+    if evaluation_context is not None:
+        env["EVALUATION_CONTEXT"] = json.dumps(evaluation_context)
     with patch.dict(os.environ, env, clear=True):
         return Config.fromfile(str(CONFIGS / f"{name}.py"))._cfg_dict.to_dict()
 
@@ -74,14 +76,14 @@ def test_evaluation_requires_no_encoder_or_training_output_environment(tmp_path)
 
 def test_full_split_keeps_supervised_pool_validation_and_checkpoint_selection(tmp_path):
     split = dict(train_pool=["Area_1/office_1", "Area_3/office_10", "Area_6/office_1"],
-                 distill_train=["Area_3/office_10"], val=["Area_2/office_1"],
+                 distill_train=["Area_3/office_10"], labeled_train=["Area_1/office_1"], val=["Area_2/office_1"],
                  test=["Area_5/office_1"], class_names=CLASSES)
     path = tmp_path / "split.json"
     path.write_text(json.dumps(split))
     for name in ("distill", "finetune", "scratch"):
         cfg = config(name, tmp_path, split_path=path, eval_split="test")
         assert cfg == config(name, tmp_path, split_path=path)
-        expected = split["distill_train"] if name == "distill" else split["train_pool"]
+        expected = split["distill_train"] if name == "distill" else split["labeled_train"]
         assert cfg["data"]["train"]["rooms"] == sorted(expected)
         assert cfg["data"]["val"]["rooms"] == split["val"]
         assert cfg["data"]["test"]["rooms"] == split["val"]
@@ -116,3 +118,10 @@ def test_evaluation_rejects_unknown_or_empty_selected_split(tmp_path):
         config("evaluate", tmp_path, eval_split="train")
     with pytest.raises(ValueError, match="test split must contain"):
         config("evaluate", tmp_path, eval_split="test")
+
+
+def test_evaluation_context_is_forwarded_only_when_supplied(tmp_path):
+    context = dict(method="finetune", training_config_sha256="1" * 64,
+                   training_split_sha256="2" * 64, checkpoint_sha256="3" * 64)
+    assert "evaluation_context" not in config("evaluate", tmp_path)
+    assert config("evaluate", tmp_path, evaluation_context=context)["evaluation_context"] == context

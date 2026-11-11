@@ -6,7 +6,7 @@ from pathlib import Path
 from .splits import load_split, room_hash
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE_MAIN_SHA = '61549c93147ade16d05cfe6a74d47d35dda501dc'
+BASE_MAIN_SHA = '9657eefc5915352d5476cdc20ef0ca28a6652594'
 CONDITIONS = {'scratch':(0.,0.),'dino_only':(1.,0.),'geometry_only':(0.,1.),'dino_geometry':(1.,1.)}
 TEACHER_POLICY = dict(model_repo='facebookresearch/dinov2:7764ea0f912e53c92e82eb78a2a1631e92725fc8',
     model_name='dinov2_vits14',image_size=518,patch_size=14,feature_dim=384,depth_scale=512,
@@ -37,8 +37,8 @@ def split_path(budget):
 
 
 def plan(study):
-    jobs = [dict(id='source-rooms',stage='prepare_sources',external='shared aligned-data tools'),
-            dict(id='teacher-targets',stage='prepare_teacher',depends=['source-rooms'],external='shared aligned-data tools'),
+    jobs = [dict(id='source-rooms',stage='prepare_sources',module='aligned_data',operation='prepare-all'),
+            dict(id='teacher-targets',stage='prepare_teacher',depends=['source-rooms'],module='aligned_data',operation='cache-all'),
             dict(id='geometry-targets',stage='prepare_geometry',depends=['source-rooms'])]
     for backbone,conditions in [('dgcnn',study['conditions']),('ptv3',study['optional_ptv3_conditions'])]:
         for condition in conditions:

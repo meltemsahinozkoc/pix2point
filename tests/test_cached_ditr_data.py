@@ -170,6 +170,15 @@ class CachedDatasetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside the distill split"):
             self.blocks(rooms=self.train, allow_missing_teacher_rooms=True)
 
+    def test_direct_supervised_loader_enforces_labeled_subset(self):
+        manifest = json.loads(self.split.read_text())
+        manifest["labeled_train"] = self.train[:1]
+        self.split.write_text(json.dumps(manifest))
+        self.assertEqual(self.blocks(phase="finetune").room_ids, self.train[:1])
+        with self.assertRaisesRegex(ValueError, "outside the train split"):
+            self.blocks(phase="finetune", rooms=self.train)
+        self.assertEqual(self.blocks().room_ids, self.train[:1])
+
     def test_selected_distillation_subset_still_requires_its_teacher(self):
         manifest = json.loads(self.split.read_text())
         manifest["distill_train"] = self.train[1:]

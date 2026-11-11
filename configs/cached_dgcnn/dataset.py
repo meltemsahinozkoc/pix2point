@@ -5,7 +5,7 @@ _base_ = ["runtime.py"]
 __room_cache = __os.environ["S3DIS_CACHE_ROOT"]
 __split_path = __os.environ["S3DIS_SPLIT"]
 __split = __load_split(__split_path, require_class_names=True)
-__train = sorted(__split["train_pool"])
+__train = sorted(__split["labeled_train"])
 __val = sorted(__split["val"])
 # Training validation remains fixed even when a separate evaluation selects test.
 data = dict(
