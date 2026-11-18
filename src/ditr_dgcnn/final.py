@@ -131,16 +131,27 @@ def main(argv=None):
     args=parser.parse_args(argv);study=load_study(args.study)
     if args.operation=='plan':
         result=plan(study);print(json.dumps(result,indent=2));return result
+    if not args.dry_run:
+        if args.operation!='preflight' and not args.execute:
+            parser.error('Execution requires --execute; use plan, preflight or --dry-run for inspection')
+        if args.operation=='evaluate' and not args.confirm_benchmark and not args.diagnostic:
+            parser.error('Final Area-5 benchmark requires --confirm-benchmark; this is the same Area used for selection')
     stage=args.stage if args.operation=='preflight' else args.operation
+    common_stage = stage in ('pretrain', 'supervised', 'evaluate')
     if stage in ('visualize','profile'): stage='supervised'
-    cfg=resolve(study,args.condition,args.seed,args.labels,args.backbone,stage,
-                dict(source_root=args.source_root,geometry_root=args.geometry_root,teacher_index=args.teacher_index),args.split_manifest)
+    try:
+        paths = dict(source_root=args.source_root, geometry_root=args.geometry_root, teacher_index=args.teacher_index)
+        cfg = resolve(study, args.condition, args.seed, args.labels, args.backbone, stage, paths, args.split_manifest)
+        if common_stage and not args.dry_run and not isinstance(cfg['split'].get('protocol'), dict):
+            raise ValueError('Final experiments require the common area-holdout manifest from ditr_dgcnn.protocol')
+    except (ValueError, OSError) as error:
+        if args.operation != 'preflight':
+            raise
+        result = dict(status='BLOCKED', stage=stage, errors=[str(error)])
+        print(json.dumps(result, indent=2))
+        return result
     if args.dry_run:
         print(json.dumps(cfg,indent=2));return cfg
-    if args.operation!='preflight' and not args.execute:
-        parser.error('Execution requires --execute; use plan, preflight or --dry-run for inspection')
-    if args.operation=='evaluate' and not args.confirm_benchmark and not args.diagnostic:
-        parser.error('Final Area-5 benchmark requires --confirm-benchmark; this is the same Area used for selection')
     if args.operation=='profile':
         if not args.output: parser.error('--output is required')
         from .profiling import profile
@@ -157,8 +168,6 @@ def main(argv=None):
                              cfg['split']['distill_train'],NormalSettings(**study['normal_settings']))
         return
     if not args.output: parser.error('--output is required')
-    if args.operation in ('pretrain','supervised','evaluate') and not isinstance(cfg['split'].get('protocol'),dict):
-        raise ValueError('Final experiments require the common area-holdout manifest from ditr_dgcnn.protocol')
     if args.operation in ('pretrain','supervised'): return train(cfg,receipt,args)
     if args.operation=='evaluate':
         if not args.checkpoint: parser.error('--checkpoint is required')

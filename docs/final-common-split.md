@@ -29,44 +29,85 @@ The shared path also retains main's invocation-local integrity checks, batched t
 
 Existing complete all-Area indexes remain usable. Use `CACHE_AREAS=all` for a common cache intended for six-fold aggregation. A train-scoped index and an all-Area index have different sealed identities: never relabel one as the other or reuse checkpoints across changed source/teacher receipts. Keep existing caches untouched and choose new output paths when regeneration is needed.
 
-After preparation, set the existing absolute paths in [local.env.example](../configs/final/local.env.example). From this checkout, generate the manifests using the imported common protocol implementation:
+After preparation, set the existing absolute paths in [local.env.example](../configs/final/local.env.example). Point `S3DIS_SPLIT` to the labels25 file from the split stage. The cohort check below also generates that file if it is missing.
 
 ```bash
-cp configs/final/local.env.example _mso/final.env
-# Edit _mso/final.env to match the source/index paths prepared above.
+test -e _mso/final.env || cp configs/final/local.env.example _mso/final.env
+# Set the matching source, index, split, geometry, output and runtime paths.
 source _mso/final.env
 export PYTHONPATH="$PWD/src:$DITR_ROOT"
-export SPLIT_ROOT=/absolute/path/to/common/splits
-
-"$PYTHON" -m ditr_dgcnn.protocol create \
-  --source-root "$S3DIS_CACHE_ROOT" --teacher-index "$ALIGNED_INDEX" \
-  --test-area 5 --label-percent 25 --subset-seed 0 \
-  --output "$SPLIT_ROOT/area5-label25-subset0.json"
-
-"$PYTHON" -m ditr_dgcnn.protocol create \
-  --source-root "$S3DIS_CACHE_ROOT" --teacher-index "$ALIGNED_INDEX" \
-  --test-area 5 --label-percent 100 --subset-seed 0 \
-  --output "$SPLIT_ROOT/area5-label100-subset0.json"
-
-export S3DIS_SPLIT="$SPLIT_ROOT/area5-label25-subset0.json"
 ```
 
-Prepare geometry with this same manifest if it is missing, then check the pretraining inputs:
+## First comparison on seed 0 at 25% labels
+
+Use the labels25 manifest for all eleven jobs. The labels100 manifest is optional for this comparison. The three pretrained arms each use every eligible room in `distill_train`. Each trains its own DGCNN with the same sampling schedule. The joint arm feeds one encoder embedding to both pretraining heads.
+
+| Condition | Pretraining target and loss | Supervised initialization |
+|---|---|---|
+| `scratch` | None | Fresh encoder and segmentation head |
+| `dino_only` | Visible points with aligned frozen 384-D DINOv2-S/14 targets, mean cosine distance | Last encoder and fresh segmentation head |
+| `geometry_only` | Valid local PCA normals from source XYZ, mean of 1 − absolute cosine | Last encoder and fresh segmentation head |
+| `dino_geometry` | Sum of the two independently masked means, both weights 1 | Last shared encoder and fresh segmentation head |
+
+**Cohort gate on current final.** The separate audit commit `38e7169` checks both included and excluded rooms against the sealed teacher index. On `626530f`, a manifest can move a verified room to `distill_exclusions` with reason `NO_REGISTERED_VIEWS` and still pass split validation and preflight. Even a deep check only reads targets for the remaining rooms. Geometry-only uses the manifest without opening the teacher cache. This can silently reduce the pool in all three arms. The audit also supports geometry-only verification from an index or a previously trusted digest. Its default manifest-only mode still leaves membership unverified.
+
+On this branch, rederive the **entire selected manifest** from the trusted source and index before preparing normals or starting a study job. The existing `protocol create` command below compares against an existing output and fails if it differs. Keep the verified file and index fixed across the sequence. A missing inventory, a mismatch, or a failed preflight blocks launch. The count of eligible rooms comes from this comparison.
 
 ```bash
-"$PYTHON" -m ditr_dgcnn.final prepare-geometry --labels 25 --execute
-"$PYTHON" -m ditr_dgcnn.final preflight \
-  --condition dino_geometry --labels 25 --stage pretrain --deep
+# Bash, from the repository root, with the final environment sourced as above.
+set -eu
+: "${S3DIS_SPLIT:?}" "${ALIGNED_INDEX:?}" "${S3DIS_CACHE_ROOT:?}" "${GEOMETRY_ROOT:?}" "${FINAL_OUTPUT_ROOT:?}"
+"$PYTHON" -m ditr_dgcnn.protocol create --source-root "$S3DIS_CACHE_ROOT" \
+  --teacher-index "$ALIGNED_INDEX" --test-area 5 --label-percent 25 --subset-seed 0 \
+  --output "$S3DIS_SPLIT"
+seals=$(sha256sum -- "$S3DIS_SPLIT" "$ALIGNED_INDEX")
+printf '%s\n' "$seals"  # retain with the run records
+final() {
+  printf '%s\n' "$seals" | sha256sum --check --status || return 1
+  "$PYTHON" -m ditr_dgcnn.final "$@" --backbone dgcnn --seed 0 --labels 25 \
+    --split-manifest "$S3DIS_SPLIT"
+}
+final prepare-geometry --dry-run
 ```
 
-`S3DIS_SPLIT` and `--split-manifest` are interchangeable selectors. The requested `--labels` must match the manifest's percentage; the subset seed must match the study. For each job, inspect `--dry-run`, then use a fresh output directory and the existing explicit `--execute` gate. For example:
+If normal caches are missing, `final prepare-geometry --execute` builds them in the separate geometry root. The joint deep preflight checks both sets of target arrays on the entire shared pretraining list. The supervised deep preflight checks the source arrays for all 51 labeled rooms and all 68 selection rooms. Physical alignment and normal quality require inspection of real view registration, coverage and representative normal estimates.
 
 ```bash
-"$PYTHON" -m ditr_dgcnn.final pretrain --condition dino_geometry \
-  --seed 0 --labels 25 --output "$FINAL_OUTPUT_ROOT/dino_geometry/seed0/pretrain" --dry-run
+check_inputs() {
+  final preflight --stage pretrain --condition dino_geometry --deep &&
+    final preflight --stage pretrain --condition dino_only &&
+    final preflight --stage pretrain --condition geometry_only &&
+    final preflight --stage supervised --condition scratch --deep
+}
 ```
 
-Fine-tuning additionally requires `--encoder`; scratch does not. The same pretrained encoder can serve labels25 and labels100 when the source/teacher inventory, held-out area, condition, model, training seed and study agree. Change `S3DIS_SPLIT` and `--labels` together for labels100. Keep separate supervised outputs and use the corresponding manifest for checkpoint evaluation.
+Use a fresh output root and the pinned GPU runtime. The following Bash function defaults to inspection. Each fine-tune starts a new optimizer and transfers only its own encoder. Every arm uses the same 13-class cross-entropy, 70-epoch fine-tune and XYZRGB pointwise inference. The separate evaluation command loads the earliest checkpoint with maximal full Area-5 validation `miou_13`.
+
+```bash
+four_arms() (
+  set -eu
+  mode=${1:---dry-run}
+  case "$mode" in
+    --dry-run) ;;
+    --execute) check_inputs || return 1 ;;
+    *) return 2 ;;
+  esac
+  for arm in scratch dino_only geometry_only dino_geometry; do
+    run="$FINAL_OUTPUT_ROOT/dgcnn/$arm/seed0"
+    init=()
+    if [[ "$arm" != scratch ]]; then
+      final pretrain --condition "$arm" --output "$run/pretrain" "$mode"
+      init=(--encoder "$run/pretrain/model/encoder_last.pth")
+    fi
+    final supervised --condition "$arm" "${init[@]}" --output "$run/labels25" "$mode"
+    final evaluate --condition "$arm" --checkpoint "$run/labels25/model/model_best.pth" \
+      --output "$run/labels25/area5_benchmark" --confirm-benchmark "$mode"
+  done
+)
+four_arms --dry-run
+```
+
+Run `check_inputs` for a standalone readiness check on prepared assets. When compute is authorized, `four_arms --execute` checks the inputs before launching the first job. Each `labels25/area5_benchmark/metrics.json` contains selected Area-5 performance. Read `area5_validation.jsonl` for the selection history and `updates.jsonl` for actual update and target counts. Seed 0 gives one paired comparison. Area 5 cannot also provide an independent test estimate. The same pretrained encoders can later serve labels100 with the matching source/teacher inventory, seed, condition and study, using the separate labels100 manifest and supervised directories.
 
 ## What is shared and what still differs
 

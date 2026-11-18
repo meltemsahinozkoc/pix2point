@@ -78,6 +78,18 @@ def test_final_plan_points_to_integrated_main_preparation():
     assert jobs['source-rooms']['operation'] == 'prepare-all'
     assert jobs['teacher-targets']['module'] == 'aligned_data'
     assert jobs['teacher-targets']['operation'] == 'cache-all'
+    for labels in (25, 100):
+        split = jobs[f'split-labels{labels}']
+        assert (split['module'], split['operation']) == ('ditr_dgcnn.protocol', 'create')
+        assert (split['test_area'], split['label_percent'], split['subset_seed']) == (5, labels, 0)
+        assert 'teacher-targets' in split['depends']
+        for condition in load_study()['conditions']:
+            run = jobs[f'dgcnn/{condition}/seed0/labels{labels}']
+            assert split['id'] in run['depends']
+            if condition != 'scratch':
+                pre = jobs[f'dgcnn/{condition}/seed0/pretrain']
+                assert pre['id'] in run['depends'] and 'split-labels25' in pre['depends']
+    assert 'split-labels25' in jobs['geometry-targets']['depends']
     assert BASE_MAIN_SHA == '9657eefc5915352d5476cdc20ef0ca28a6652594'
 
 

@@ -38,18 +38,28 @@ def split_path(budget):
 
 def plan(study):
     jobs = [dict(id='source-rooms',stage='prepare_sources',module='aligned_data',operation='prepare-all'),
-            dict(id='teacher-targets',stage='prepare_teacher',depends=['source-rooms'],module='aligned_data',operation='cache-all'),
-            dict(id='geometry-targets',stage='prepare_geometry',depends=['source-rooms'])]
+            dict(id='teacher-targets',stage='prepare_teacher',depends=['source-rooms'],module='aligned_data',operation='cache-all')]
+    for budget in study['label_budgets']:
+        jobs.append(dict(id=f'split-labels{budget}', stage='split', module='ditr_dgcnn.protocol',
+                         operation='create', test_area=study['test_area'], label_percent=budget,
+                         subset_seed=study['subset_seed'], depends=['source-rooms','teacher-targets']))
+    # The first manifest supplies the common pretraining list for all budgets.
+    pretrain_split = f"split-labels{study['label_budgets'][0]}"
+    jobs.append(dict(id='geometry-targets', stage='prepare_geometry', depends=[pretrain_split],
+                     module='ditr_dgcnn.final', operation='prepare-geometry'))
     for backbone,conditions in [('dgcnn',study['conditions']),('ptv3',study['optional_ptv3_conditions'])]:
         for condition in conditions:
             for seed in study['seeds']:
                 pretrain = f'{backbone}/{condition}/seed{seed}/pretrain'
                 if condition != 'scratch':
                     targets = ['teacher-targets'] if condition=='dino_only' else ['geometry-targets'] if condition=='geometry_only' else ['teacher-targets','geometry-targets']
-                    jobs.append(dict(id=pretrain,stage='pretrain',depends=['source-rooms']+targets,optional=backbone=='ptv3'))
+                    jobs.append(dict(id=pretrain,stage='pretrain',depends=[pretrain_split]+targets,optional=backbone=='ptv3'))
                 for budget in study['label_budgets']:
                     run = f'{backbone}/{condition}/seed{seed}/labels{budget}'
-                    jobs.extend([dict(id=run,stage='supervised',depends=['source-rooms'] if condition=='scratch' else [pretrain],optional=backbone=='ptv3'),
+                    dependencies = [f'split-labels{budget}']
+                    if condition != 'scratch':
+                        dependencies.append(pretrain)
+                    jobs.extend([dict(id=run,stage='supervised',depends=dependencies,optional=backbone=='ptv3'),
                                  dict(id=run+'/area5_benchmark',stage='evaluate',depends=[run],optional=backbone=='ptv3'),
                                  dict(id=run+'/diagnostic-predictions',stage='evaluate_diagnostic',depends=[run],optional=backbone=='ptv3')])
     for seed in study['seeds']:

@@ -14,7 +14,7 @@ from ditr_dgcnn.geometry import NormalSettings,estimate_normals,prepare_geometry
 from ditr_dgcnn.objectives import normal_loss
 from ditr_dgcnn.model import CachedDGCNNDistiller,CachedDGCNNSegmentor
 from ditr_dgcnn.trainer import CachedTrainer
-from ditr_dgcnn.checkpoint import save_encoder_checkpoint,load_encoder_checkpoint,validate_encoder_contract
+from ditr_dgcnn.checkpoint import validate_encoder_contract
 from ditr_dgcnn.final_config import ROOT,load_study,resolve,preflight,contract,plan,TEACHER_POLICY,TEACHER_METADATA
 from ditr_dgcnn.final import main,runtime_config
 from ditr_dgcnn.evaluation import evaluate,infer_room,metrics,confusion_matrix
@@ -118,7 +118,11 @@ def test_losses_gradients_and_label_independence(dino,geometry):
     model=CachedDGCNNDistiller(k=4,emb_dims=32,dino_weight=dino,geometry_weight=geometry).eval()
     data=batch();data['valid_mask'][::2]=False;data['normal_valid'][1::2]=False
     data['teacher_features'][~data['valid_mask']]=torch.nan;data['normals'][~data['normal_valid']]=torch.nan
-    a=model(data)['loss'];data['segment']=torch.full((16,),999999);b=model(data)['loss'];torch.testing.assert_close(a,b)
+    output = model(data)
+    terms = [output[name] for active, name in ((dino, 'dino_loss'), (geometry, 'geometry_loss')) if active]
+    a = output['loss']
+    torch.testing.assert_close(a, sum(terms))
+    data['segment']=torch.full((16,),999999);b=model(data)['loss'];torch.testing.assert_close(a,b)
     a.backward();assert torch.isfinite(a)
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in model.student.encoder.parameters())
     for module in ([model.student.projector] if dino else [])+([model.normal_head] if geometry else []):
@@ -150,33 +154,67 @@ def test_trainer_skip_and_active_objectives(dino,geometry,valid_dino,valid_geome
 
 @pytest.mark.parametrize('condition',['scratch','dino_only','geometry_only','dino_geometry'])
 def test_four_condition_integration(fixture,condition,monkeypatch):
-    f=fixture;paths=dict(source_root=str(f['source']),geometry_root=str(f['geometry']),teacher_index=str(f['index']))
-    stage='supervised' if condition=='scratch' else 'pretrain'
-    resolved=resolve(f['study'],condition,0,25,'dgcnn',stage,paths,f['split'])
-    receipt=preflight(resolved,deep=True);assert receipt['status']=='PASS',receipt['errors']
-    if condition in ('scratch','geometry_only'):
-        paths['teacher_index']='/must-not-access'
-        assert preflight(resolved)['status']=='PASS'
-    cfg=runtime_config(resolved,receipt,f['root']/condition)
+    from ditr_dgcnn import final_hooks  # register the production selection/checkpoint hooks
+    from ditr_dgcnn.runtime import _worker
     from pointcept.models import build_model
     from pointcept.datasets import build_dataset
-    from pointcept.datasets.utils import collate_fn
-    model=build_model(cfg.model);data=build_dataset(cfg.data.train)
-    sample=collate_fn([data[0],data[1]])
-    if stage=='pretrain':assert 'segment' not in sample
-    t=trainer(model,sample);cpu_step(t);assert t.final_counters['effective_updates']==1
-    encoder=f['root']/(condition+'.pth');save_encoder_checkpoint(model,encoder,final_contract=dict(cfg.final_contract))
-    fresh=CachedDGCNNSegmentor(k=4,emb_dims=32);head=copy.deepcopy(fresh.student.classifier.state_dict())
-    if condition!='scratch':
-        load_encoder_checkpoint(fresh,encoder)
-        for k,v in head.items():torch.testing.assert_close(v,fresh.student.classifier.state_dict()[k],rtol=0,atol=0)
-    else:fresh=model
-    full=f['root']/(condition+'-full.pth');torch.save(dict(state_dict=fresh.state_dict()),full)
-    reload=CachedDGCNNSegmentor(k=4,emb_dims=32);reload.load_state_dict(torch.load(full,weights_only=True)['state_dict'])
-    dataset=S3DISRoomFragments(str(f['source']),['Area_5/office_1'],str(f['split']),max_points=8)
-    result=evaluate(reload,dataset,f['root']/(condition+'-eval'),dict(cfg.final_contract))
-    assert result['evaluated_points']==49 and result['rooms'][0]['coverage']==1
-    assert all(not m.training for m in reload.modules())
+
+    f = fixture
+    dino = condition in ('dino_only', 'dino_geometry')
+    geometry = condition in ('geometry_only', 'dino_geometry')
+    paths = dict(source_root=str(f['source']))
+    if not torch.cuda.is_available():
+        monkeypatch.setattr(torch.nn.Module, 'cuda', lambda self: self)
+        monkeypatch.setattr(torch.Tensor, 'cuda', lambda self, **kwargs: self)
+
+    def run(stage, encoder=None):
+        output = f['root'] / stage
+        resolved = resolve(f['study'], condition, 0, 25, 'dgcnn', stage, paths, f['split'])
+        receipt = preflight(resolved, deep=True)
+        assert receipt['status'] == 'PASS', receipt['errors']
+        cfg = runtime_config(resolved, receipt, output, encoder=encoder)
+        (output / 'model').mkdir(parents=True)
+        cfg.dump(str(output / 'config.py'))
+        sample = build_dataset(cfg.data.train)[0]
+        assert sample['feat'].shape == (8, 6)
+        assert ('segment' in sample) == (stage == 'supervised')
+        assert ('teacher_features' in sample) == (stage == 'pretrain' and dino)
+        assert ('normals' in sample) == (stage == 'pretrain' and geometry)
+        _worker(cfg, 'train')
+        counts = json.loads((output / 'updates.jsonl').read_text())
+        assert counts['effective_updates'] == counts['attempted_updates'] == 2
+        assert (counts['valid_dino'] > 0) == (stage == 'pretrain' and dino)
+        assert (counts['valid_geometry'] > 0) == (stage == 'pretrain' and geometry)
+        return cfg
+
+    encoder = None
+    if condition != 'scratch':
+        paths.update(teacher_index=str(f['index']) if dino else '/must-not-open',
+                     geometry_root=str(f['geometry']) if geometry else '/must-not-open')
+        run('pretrain')
+        encoder = f['root'] / 'pretrain/model/encoder_last.pth'
+        saved = torch.load(encoder, weights_only=True, map_location='cpu')
+        assert set(saved) == {'encoder', 'encoder_config', 'meta', 'format'}
+
+    paths.update(teacher_index='/must-not-open', geometry_root='/must-not-open')
+    cfg = run('supervised', encoder)
+    output = Path(cfg.save_path)
+    transfer = output / 'encoder_transfer.json'
+    if encoder:
+        receipt = json.loads(transfer.read_text())
+        assert receipt['checkpoint_sha256'] == sha256(encoder)
+        assert receipt['encoder_tensors_and_buffers_equal'] and receipt['head_unchanged']
+    else:
+        assert not transfer.exists()
+    selected = torch.load(output / 'model/model_best.pth', weights_only=True, map_location='cpu')
+    torch.manual_seed(cfg.seed)
+    model = build_model(cfg.model)
+    fresh_head = copy.deepcopy(dict(model.student.classifier.named_parameters()))
+    model.load_state_dict(selected['state_dict'], strict=True)
+    assert any(not torch.equal(p, fresh_head[k]) for k, p in model.student.classifier.named_parameters())
+    result = evaluate(model.cuda(), build_dataset(cfg.data.test))
+    assert result['evaluated_points'] == 49 and result['rooms'][0]['coverage'] == 1
+    assert result['miou_13'] == selected['best_metric_value']
 
 
 def test_missing_caches_never_shrink_and_no_teacher_for_geometry(fixture):
@@ -198,10 +236,17 @@ def test_full_room_metrics_ignore_absent_coverage(fixture):
 
 
 def test_safe_cli_and_plan(tmp_path,monkeypatch,fixture):
-    monkeypatch.setenv("S3DIS_SPLIT",str(fixture["split"]))
+    args = ['preflight', '--condition', 'scratch', '--stage', 'supervised']
     before=set(tmp_path.iterdir())
     with patch('ditr_dgcnn.final.initialize_runtime',side_effect=AssertionError('runtime must not load')):
-        assert main(['preflight','--condition','scratch','--stage','supervised'])['status']=='BLOCKED'
+        monkeypatch.delenv("S3DIS_SPLIT", raising=False)
+        missing = main(args)
+        assert missing['status'] == 'BLOCKED' and 'S3DIS_SPLIT' in missing['errors'][0]
+        absent = main(args + ['--split-manifest', str(tmp_path / 'absent.json')])
+        assert absent['status'] == 'BLOCKED' and 'absent.json' in absent['errors'][0]
+        monkeypatch.setenv("S3DIS_SPLIT",str(fixture["split"]))
+        private = main(args + ['--source-root', str(fixture['source'])])
+        assert private['status'] == 'BLOCKED' and 'common area-holdout manifest' in private['errors'][0]
         main(['pretrain','--dry-run'])
         with pytest.raises(SystemExit):main(['pretrain'])
         with pytest.raises(SystemExit):main(['evaluate','--execute'])

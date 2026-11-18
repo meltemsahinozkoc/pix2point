@@ -396,6 +396,7 @@ def test_missing_custom_generation_targets_fail_without_setup_mutation(h):
 def fresh_settings(h):
     for name in ("TRAIN_PYTHON", "PREP_PYTHON"):
         h.settings.pop(name, None)
+        h.env.pop(name, None)  # A runtime wrapper can export real interpreters.
     h.write_config(S3DIS_CACHE_ROOT=str(h.db/"pix2point/room_arrays"),
                    ALIGNED_INDEX=str(h.db/"pix2point/teacher/Area_3/index.json"))
 

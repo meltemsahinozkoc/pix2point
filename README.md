@@ -6,7 +6,7 @@ Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentati
 
 `configs/final/study.json` declares scratch, DINO-only, geometry-only and joint DGCNN conditions with fixed 25%/100% labeled subsets. The Area-5 profile uses the same benchmark membership for validation-based checkpoint selection and subsequent evaluation. Student inputs are XYZRGB, with normals used as auxiliary targets.
 
-Inspect the planned jobs and resolved configuration from the repository root.
+Start with the [seed 0, labels25 four-arm launch sequence](docs/final-common-split.md#first-comparison-on-seed-0-at-25-labels). Inspect the job dependencies from the repository root. Once `S3DIS_SPLIT` points to the generated common manifest, dry-run an individual stage.
 
 ```bash
 PYTHONPATH="$PWD/src" python -m ditr_dgcnn.final plan
