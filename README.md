@@ -9,6 +9,9 @@ DINOv2-S features and then fine-tuned with the same labels. To isolate the
 effect of the graph, we give a model the same corrupted point cloud twice.
 It can choose neighbors again or reuse the neighbors it chose with clean RGB.
 
+[Run the November experiment](experiments/appearance/README.md) for the room
+split, training commands, RGB conditions, and graph replay evaluation.
+
 ## What we know so far
 
 - **Clean RGB, 25% labeled rooms.** The distilled model scored higher on
@@ -24,6 +27,9 @@ whole-room predictions for all planned RGB conditions. The matched Scratch
 comparisons are still needed to tell whether distillation changes robustness.
 
 [November results by seed, graph replay, and split details](docs/results/2026-11-18/validation.md)
+
+The earlier [fixed-block diagnostic](docs/graph_recompute.md) shows how to
+change the second layer's graph and inspect the third layer on selected blocks.
 
 In the [October pilot](docs/results/2026-10-21/REPORT.md), restricting neighbors
 to 64 nearby candidates improved clean mIoU but increased the drop under

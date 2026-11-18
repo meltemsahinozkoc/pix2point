@@ -48,7 +48,8 @@ The clean score on these points was 50.38%.
 
 Differences use unrounded scores. These values were checked against saved
 point predictions. The evaluation stopped when its overlap check rejected
-`0.99999994` for identical first-layer neighbors. The remaining checkpoints
+`0.99999994` for identical first-layer neighbors. The [current evaluator](../../../experiments/appearance/replay.py)
+checks the neighbor indices directly. The remaining checkpoints
 still need whole-room evaluation before comparing Scratch and Distilled
 across training seeds.
 
