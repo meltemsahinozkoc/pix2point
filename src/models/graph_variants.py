@@ -1,7 +1,7 @@
 """Parameter-matched DGCNN graph policies for a bounded S3DIS robustness pilot.
 
 Only neighbor selection changes relative to models.dgcnn; EdgeConv layers,
-head, dropout and state_dict keys are unchanged. All first-layer graphs use
+head, dropout and state_dict keys are unchanged. First-layer graphs default to
 input XYZ. geometry_limited restricts subsequent feature kNN to geometry_k
 nearest XYZ candidates fixed per forward pass within the sampled input block.
 These are neither whole-room neighborhoods nor a fixed metric radius.
@@ -65,8 +65,12 @@ def nonself_neighbor_jaccard(clean_idx: torch.Tensor, noisy_idx: torch.Tensor) -
         return torch.where(union > 0, intersection.float() / union, torch.nan)
 
 
-def _validate_fixed_graphs(x: torch.Tensor, graphs, k: int):
-    if not isinstance(graphs, Mapping) or set(graphs) != set(_GRAPH_LAYERS):
+def _validate_graphs(x: torch.Tensor, graphs, k: int, *, partial=False):
+    if not isinstance(graphs, Mapping):
+        raise ValueError("graphs must be a mapping of layer names to indices")
+    if partial and not set(graphs).issubset(_GRAPH_LAYERS):
+        raise ValueError("graph_overrides may contain only layer1, layer2, layer3")
+    if not partial and set(graphs) != set(_GRAPH_LAYERS):
         raise ValueError("fixed graphs must contain exactly layer1, layer2, layer3")
     expected = (x.size(0), x.size(2), k)
     for name, idx in graphs.items():
@@ -86,19 +90,30 @@ class _GraphPolicyEncoder(DGCNNEncoder):
         super().__init__(in_channels=in_channels, k=k, emb_dims=emb_dims)
         self.graph_mode, self.geometry_k = graph_mode, geometry_k
 
-    def forward_with_graphs(self, x: torch.Tensor, graphs=None):
+    def forward_with_graphs(self, x: torch.Tensor, graphs=None, *, graph_overrides=None):
         if x.ndim != 3 or x.size(1) < 3:
             raise ValueError(f"expected (B, C, N) with XYZ first, got {tuple(x.shape)}")
-        fixed = _validate_fixed_graphs(x, graphs, self.k) if graphs is not None else None
-        if fixed is None and self.graph_mode == "geometry_limited" and x.size(2) < self.geometry_k:
+        if graphs is not None and graph_overrides is not None:
+            raise ValueError("pass either graphs or graph_overrides, not both")
+        fixed = {}
+        if graphs is not None:
+            fixed = _validate_graphs(x, graphs, self.k)
+        elif graph_overrides is not None:
+            fixed = _validate_graphs(x, graph_overrides, self.k, partial=True)
+        missing_later = any(layer not in fixed for layer in ("layer2", "layer3"))
+        needs_candidates = self.graph_mode == "geometry_limited" and missing_later
+        if needs_candidates and x.size(2) < self.geometry_k:
             raise ValueError(f"need N >= geometry_k, got N={x.size(2)}, geometry_k={self.geometry_k}")
-        xyz_idx = fixed["layer1"] if fixed else knn(x[:, :3], self.k)
+        xyz_idx = None
+        if "layer1" not in fixed or (self.graph_mode == "static_xyz" and missing_later):
+            xyz_idx = knn(x[:, :3], self.k)
+        idx1 = fixed["layer1"] if "layer1" in fixed else xyz_idx
         candidates = None
-        if fixed is None and self.graph_mode == "geometry_limited":
+        if needs_candidates:
             candidates = knn(x[:, :3], self.geometry_k)
 
         def next_graph(features, layer):
-            if fixed is not None:
+            if layer in fixed:
                 return fixed[layer]
             if self.graph_mode == "static_xyz":
                 return xyz_idx
@@ -106,7 +121,7 @@ class _GraphPolicyEncoder(DGCNNEncoder):
                 return knn_in_candidates(features, candidates, self.k)
             return knn(features, self.k)
 
-        x1 = self.ec1(edge_features(x, xyz_idx)).max(dim=-1)[0]
+        x1 = self.ec1(edge_features(x, idx1)).max(dim=-1)[0]
         idx2 = next_graph(x1, "layer2")
         x2 = self.ec2(edge_features(x1, idx2)).max(dim=-1)[0]
         idx3 = next_graph(x2, "layer3")
@@ -114,7 +129,7 @@ class _GraphPolicyEncoder(DGCNNEncoder):
         local = torch.cat((x1, x2, x3), dim=1)
         g = self.glob(local).max(dim=-1, keepdim=True)[0]
         emb = self.head(torch.cat((g.expand(-1, -1, x.size(2)), local), dim=1))
-        return emb, {"layer1": xyz_idx, "layer2": idx2, "layer3": idx3}
+        return emb, {"layer1": idx1, "layer2": idx2, "layer3": idx3}
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.forward_with_graphs(x)[0]
@@ -147,7 +162,7 @@ class DGCNNSegWithGraphPolicy(DGCNNSeg):
         self.drop = nn.Dropout(dropout)
         self.classifier = nn.Conv1d(DGCNNEncoder.out_dim, num_classes, 1)
 
-    def forward_with_graphs(self, x: torch.Tensor, graphs=None):
+    def forward_with_graphs(self, x: torch.Tensor, graphs=None, *, graph_overrides=None):
         """Return (logits, {layer1, layer2, layer3: (B,N,k) indices}).
 
         Optional graphs replay fixed indices with the same weights and current
@@ -155,6 +170,10 @@ class DGCNNSegWithGraphPolicy(DGCNNSeg):
         oracle mechanism diagnostic, not an inference method: clean graphs are
         unavailable in real corrupted-input deployment. Use eval() to remove
         dropout and BatchNorm update differences in clean/noisy comparisons.
+
+        graph_overrides fixes only the specified layers. Every other graph uses
+        its normal policy with the current features, including changes caused
+        by earlier overrides. It cannot be combined with full graphs replay.
         """
-        emb, used_graphs = self.encoder.forward_with_graphs(x, graphs)
+        emb, used_graphs = self.encoder.forward_with_graphs(x, graphs, graph_overrides=graph_overrides)
         return self.classifier(self.drop(emb)), used_graphs

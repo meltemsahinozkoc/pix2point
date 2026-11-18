@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/meltemsahinozkoc/pix2point",
+  "revision": "259b741f3dc628ec3f57980e3d44384c064caebc",
+  "files": [
+    {
+      "path": "dgcnn.py",
+      "upstream_path": "src/models/dgcnn.py",
+      "url": "https://github.com/meltemsahinozkoc/pix2point/blob/259b741f3dc628ec3f57980e3d44384c064caebc/src/models/dgcnn.py",
+      "sha256": "6a08f213a3264877fe785361d45d0b52a7e3f00058b3260b7dd60504fbdd1f44"
+    },
+    {
+      "path": "distill.py",
+      "upstream_path": "src/models/distill.py",
+      "url": "https://github.com/meltemsahinozkoc/pix2point/blob/259b741f3dc628ec3f57980e3d44384c064caebc/src/models/distill.py",
+      "sha256": "5c23ca8b348aa74c2630342578898fbcb27c915c9ff7d9ab96cc3a9e165fa087"
+    }
+  ]
+}
