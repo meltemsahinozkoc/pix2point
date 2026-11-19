@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from .splits import load_split, room_hash
+from .splits import validate_split, room_hash
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_MAIN_SHA = '9657eefc5915352d5476cdc20ef0ca28a6652594'
@@ -75,8 +75,9 @@ def resolve(study, condition, seed, budget, backbone, stage, paths, manifest=Non
     if backbone=='ptv3' and condition not in study['optional_ptv3_conditions']:
         raise ValueError('Only the declared PTv3 pair is configured')
     manifest = Path(manifest or split_path(budget)).resolve()
-    split = load_split(manifest,require_class_names=True)
-    raw = json.loads(manifest.read_text())
+    payload = manifest.read_bytes()
+    raw = json.loads(payload)
+    split = validate_split(raw, require_class_names=True)
     if 'protocol' in raw:
         marker = raw['protocol']
         if marker['test_area'] != 5:
@@ -92,7 +93,7 @@ def resolve(study, condition, seed, budget, backbone, stage, paths, manifest=Non
     if stage=='pretrain' and condition=='scratch':
         raise ValueError('Scratch has no pretraining stage')
     return dict(study=study,condition=condition,seed=seed,budget=budget,backbone=backbone,stage=stage,
-                split_path=str(manifest),split=split,paths=paths,dino_weight=dino,geometry_weight=geometry)
+                split_path=str(manifest),split_sha256=hashlib.sha256(payload).hexdigest(),split=split,paths=paths,dino_weight=dino,geometry_weight=geometry)
 
 
 def source_path(root,room):
@@ -106,6 +107,27 @@ def preflight(resolved, deep=False):
     cfg=resolved; split=cfg['split']; paths=cfg['paths']; stage=cfg['stage']
     rooms = split['distill_train'] if stage in ('pretrain','prepare-geometry') else sorted(set(split.get('labeled_train',split['train_pool'])) | set(split['val'])) if stage=='supervised' else split['val']
     errors=[]; sources={}; teachers={}; geometry={}
+    if isinstance(split.get('protocol'), dict):
+        from .protocol import create_protocol
+        try:
+            payload = Path(cfg['split_path']).read_bytes()
+            seal = hashlib.sha256(payload).hexdigest()
+            if seal != cfg['split_sha256']:
+                raise ValueError('Manifest changed after resolution')
+            trusted = paths.get('trusted_split_sha256')
+            if trusted is not None:
+                if trusted != seal:
+                    raise ValueError('Manifest differs from independently trusted SHA256')
+            else:
+                if not paths.get('source_root') or not paths.get('teacher_index'):
+                    raise ValueError('Cohort verification requires a trusted source root and teacher index or independently trusted manifest SHA256')
+                canonical = create_protocol(paths['source_root'], paths['teacher_index'],
+                                            test_area=5, label_percent=cfg['budget'],
+                                            subset_seed=cfg['study']['subset_seed'])
+                if canonical != json.loads(payload):
+                    raise ValueError('Manifest differs from canonical source and teacher index')
+        except (ValueError, OSError) as error:
+            errors.append(str(error))
     teacher_records={}
     if stage=='pretrain' and cfg['dino_weight']:
         index=paths.get('teacher_index')
@@ -143,7 +165,7 @@ def preflight(resolved, deep=False):
                 if sha256(root/name)!=expected: errors.append(f'Source hash mismatch: {room}/{name}')
         if stage=='pretrain' and cfg['dino_weight']:
             record=teacher_records.get(room,{})
-            teacher=Path(record.get('root','/nonexistent'))
+            teacher=Path(record.get('root') or '/nonexistent')
             if not teacher.is_absolute(): teacher=Path(paths['teacher_index']).parent/teacher
             if record.get('status')!='VERIFIED' or not (teacher/'metadata.json').is_file() or not (teacher/'verification.json').is_file():
                 errors.append(f'Missing verified teacher: {room}'); continue
@@ -192,7 +214,7 @@ def preflight(resolved, deep=False):
 
 def contract(cfg, receipt):
     split=cfg['split']; study=cfg['study']
-    identity=dict(protocol=split.get('protocol','legacy_strict'),protocol_version=split.get('protocol',{}).get('version',1) if isinstance(split.get('protocol'),dict) else 1,split_train=room_hash(split['train_pool']),
+    identity=dict(split_sha256=cfg.get('split_sha256'),protocol=split.get('protocol','legacy_strict'),protocol_version=split.get('protocol',{}).get('version',1) if isinstance(split.get('protocol'),dict) else 1,split_train=room_hash(split['train_pool']),
                   pretrain_rooms=room_hash(split['distill_train']),benchmark=room_hash(split['val']),
                   labeled_rooms=room_hash(split.get('labeled_train',split['train_pool'])),
                   stage=cfg['stage'],condition=cfg['condition'],backbone=cfg['backbone'],seed=cfg['seed'],

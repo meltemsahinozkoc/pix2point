@@ -6,14 +6,11 @@ Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentati
 
 `configs/final/study.json` declares scratch, DINO-only, geometry-only and joint DGCNN conditions with fixed 25%/100% labeled subsets. The Area-5 profile uses the same benchmark membership for validation-based checkpoint selection and subsequent evaluation. Student inputs are XYZRGB, with normals used as auxiliary targets.
 
-Start with the [seed 0, labels25 four-arm launch sequence](docs/final-common-split.md#first-comparison-on-seed-0-at-25-labels). Inspect the job dependencies from the repository root. Once `S3DIS_SPLIT` points to the generated common manifest, dry-run an individual stage.
+Preview the eleven seed 0, labels25 phase commands from a clean checkout. The preview needs only Python. The AWS handoff covers the local branch bundle, pinned runtime, required data files, W&B destination and per-arm launch gates. [Four-arm operator runbook](docs/final-common-split.md)
 
 ```bash
-PYTHONPATH="$PWD/src" python -m ditr_dgcnn.final plan
-PYTHONPATH="$PWD/src" python -m ditr_dgcnn.final pretrain --dry-run
+PYTHONPATH="$PWD/src" python3 -m ditr_dgcnn.comparison --dry-run
 ```
-
-Execution paths require `--execute`. Final benchmark evaluation also requires `--confirm-benchmark`. The full launcher preset below prepares the shared data; final-study jobs retain their own explicit execution commands.
 
 ## 1. Install the data
 

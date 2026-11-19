@@ -6,113 +6,119 @@ For Area 5, the shared protocol fixes 204 training-pool rooms and all 68 Area-5 
 
 Source metadata, point counts, source-array hashes, teacher index and teacher policy are sealed into the generated manifest and checked before use. Treat a changed source/cache inventory as a new experiment. Old private-protocol checkpoints cannot be resumed into this study.
 
-## Prepare and select the shared manifest
+## Fresh AWS checkout and runtime
 
-Use this checkout's [full S3DIS preset](../configs/cached_dgcnn/full_s3dis.env.example) and [runbook](cached_dgcnn_baseline.md#full-s3dis-protocol). A separate preparation checkout is no longer needed. Copy the preset to an ignored local file, set actual existing data/runtime paths, and keep `PROTOCOL=area-holdout`, `TEST_AREA=5`, `LABEL_PERCENT=25` and `SUBSET_SEED=0`.
+This branch includes the adapter, study config, canonical preparation and tests. The handoff commit is local. On the source host, record the exact SHA and create a Git bundle outside the checkout. Transfer the bundle and SHA through your approved channel. Use the supplied SHA for the verification below.
 
-Inspect preparation stages before executing them:
+```bash
+git rev-parse mso/final
+git bundle create /path/to/pix2point-final.bundle refs/heads/mso/final
+# On the target Linux host
+git clone --branch mso/final /path/to/pix2point-final.bundle pix2point
+cd pix2point
+test "$(git rev-parse HEAD)" = "${EXPECTED_FINAL_SHA:?set to the handoff SHA}"
+PYTHONPATH="$PWD/src" python3 -m ditr_dgcnn.comparison --dry-run
+```
+
+The preview prints all child argument lists and unresolved inputs without loading Torch. A remote clone or pull reaches the published branch tip only. Git restores neither the workstation environment nor the untracked data, target caches, generated manifests, tracking receipts or model weights.
+
+For a clean build use an x86-64 Linux CUDA 12.4 **development** image, compatible NVIDIA driver, Python 3.11 with venv, Git, GCC/G++ compatible with CUDA 12.4 (12 was used locally), and sufficient disk/RAM for extension builds. Set `CUDA_HOME` to the toolkit root and `TORCH_CUDA_ARCH_LIST` for the actual target GPU before compiling. Choose a fresh persistent software directory.
+
+```bash
+set -eu
+: "${SOFTWARE_ROOT:?absolute persistent software directory}" "${CUDA_HOME:?}" "${TORCH_CUDA_ARCH_LIST:?}"
+export PATH="$CUDA_HOME/bin:$PATH" CUDAHOSTCXX="${CXX:-g++}"
+nvcc --version
+mkdir -p "$SOFTWARE_ROOT"
+python3.11 -m venv "$SOFTWARE_ROOT/uv-tools"
+"$SOFTWARE_ROOT/uv-tools/bin/pip" install uv==0.9.5
+uv="$SOFTWARE_ROOT/uv-tools/bin/uv"
+export DITR_ROOT="$SOFTWARE_ROOT/ditr" UV_PROJECT_ENVIRONMENT="$SOFTWARE_ROOT/train"
+git clone https://github.com/RWTHVision/ditr.git "$DITR_ROOT"
+git -C "$DITR_ROOT" checkout --detach f66d1dadb82e97ded7750567a043e4783305b01c
+echo "75d4b7d2a08e8b58aeaec75aedb0393273723dba54fa27377a5f4b3560356810  $DITR_ROOT/uv.lock" | sha256sum -c -
+export MAX_JOBS=1 NVCC_THREADS=1
+"$uv" sync --locked --project "$DITR_ROOT" --python "$(command -v python3.11)"
+export PYTHON="$UV_PROJECT_ENVIRONMENT/bin/python"
+"$uv" pip install --python "$PYTHON" -r configs/final/runtime-extras.txt
+"$uv" pip check --python "$PYTHON"
+export PYTHONPATH="$PWD/src:$DITR_ROOT" NO_ALBUMENTATIONS_UPDATE=1
+CUDA_VISIBLE_DEVICES= WANDB_MODE=offline "$PYTHON" -m ditr_dgcnn.comparison --runtime-only
+```
+
+The extra pins supply the widget dependency of the upstream Open3D installation. The locally checked environment has 156 compatible packages. The runtime check imports the production trainer, datasets and native extensions and verifies the DITR commit, clean tracked upstream files, Python 3.11, Torch 2.4.1+cu124, CUDA build 12.4 and W&B 0.18.5. Official preflight additionally requires a visible CUDA device. Installation from the network and AWS hardware compatibility require execution on the target host.
+
+## Required inputs and relocation
+
+| Input | Files and evidence |
+|---|---|
+| Prepared S3DIS | All 272 `Area_N/room` directories under `S3DIS_CACHE_ROOT` or its `rooms/` child. Each contains `xyz.npy`, `rgb.npy`, `labels.npy`, `instance.npy` and `metadata.json` with original row identity and array SHA256s. |
+| Frozen DINO targets | Complete schema-1 `ALIGNED_INDEX` covering all 272 rooms. Each verified row resolves to `metadata.json`, `verification.json`, `views.json`, `teacher_features.npy`, `valid_mask.npy`, `view_counts.npy` and `point_ids.npy`. Retain the original receipt bytes. Train-scoped indexes explicitly mark Area 5 unrequested. |
+| Shared split | Generated v2 `S3DIS_SPLIT` with test area 5, label percent 25 and subset seed 0. All three pretrained arms use every eligible training room. Exclusions come only from verified index evidence of zero registered views. |
+| PCA targets | Under `GEOMETRY_ROOT/Area_N/room` for each eligible room, retain `metadata.json`, `normals.npy`, `valid.npy`, `reason.npy` and `point_ids.npy`. These can be rebuilt from the exact source XYZ and verified split. |
+| Runtime/output | Pinned DITR source and interpreter, a fresh absolute `FINAL_OUTPUT_ROOT` on writable persistent storage, an authenticated account with access to the confirmed W&B destination. Each phase reserves a new output directory. |
+
+**Restore prepared assets.** Obtain them from a trusted producer or independently authenticated release. Copy directories byte-for-byte. Relative teacher roots resolve against the index directory. For absolute roots, mount the same directory layout on AWS and verify that the files resolve. The raw index SHA binds its path strings. Preserve the original index. If its paths cannot resolve, generate a **new** index in a fresh location using the canonical preparation and generate a fresh validated manifest against it. Keep old outputs together under their original provenance. A different index digest prevents checkpoint resume or transfer across that change.
+
+**Rebuild from raw assets.** Use the original unaligned-coordinate S3DIS `Stanford3dDataset_v1.2/Area_*/<room>/Annotations/*.txt` and registered Stanford2D3DS `area_1, area_2, area_3, area_4, area_5a, area_5b, area_6`. Each registered subtree needs paired `data/rgb/*_domain_rgb.png`, `data/depth/*_domain_depth.png` and `data/pose/*_domain_pose.json`. Teacher generation needs pinned DINOv2 source `7764ea0f912e53c92e82eb78a2a1631e92725fc8` and `dinov2_vits14_pretrain.pth` in the configured Torch Hub cache, or authorized download during setup. Existing validated dense targets can be used without loading teacher weights. [Dataset access and directory layout](../README.md#1-install-the-data)
+
+Copy `configs/cached_dgcnn/full_s3dis.env.example` to ignored `pipeline.env`. Set actual `DB_ROOT`, raw/registered paths, the pinned `DITR_ROOT`, `TRAIN_PYTHON` and `PREP_PYTHON`. Set `LABEL_PERCENT=25`, `TEST_AREA=5`, `SUBSET_SEED=0`, `SEED=0`, and keep the canonical `CACHE_AREAS=train` preset for new preparation. Complete all-area caches are also supported with their original identities. Preview these stages individually, then execute each needed stage on authorized compute by dropping `--dry-run`.
+
+```bash
+for stage in prepare cache split; do
+  bash scripts/run_cached_pipeline.sh "$stage" --config pipeline.env --dry-run
+done
+```
+
+Set the matching absolute paths in an ignored copy of `configs/final/local.env.example`, then source it. For restored assets the following sequence creates the labels25 manifest or checks that the existing file matches the entire rederived protocol.
 
 ```bash
 mkdir -p _mso
-cp configs/cached_dgcnn/full_s3dis.env.example _mso/final-data.env
-# Edit _mso/final-data.env with your DB_ROOT and prepared environment paths.
-bash scripts/run_cached_pipeline.sh prepare --config _mso/final-data.env --dry-run
-bash scripts/run_cached_pipeline.sh cache --config _mso/final-data.env --dry-run
-bash scripts/run_cached_pipeline.sh split --config _mso/final-data.env --dry-run
-```
-
-When inputs and paths are correct, run the same three individual stages without `--dry-run`. They prepare source arrays, verify/reuse teacher caches, and generate the manifest; they do not launch student training. The `setup` stage is available when runtime setup is needed. Do not use `all` or `train` to prepare a final study: those stages also execute the main baseline experiments. Final training remains behind the final launcher's `--execute` gate.
-
-Preparation retains all 272 source rooms and all seven registered-area folders, including Area 5a/5b. The preset defaults to `CACHE_AREAS=train`: teacher targets are computed only for Areas 1, 2, 3, 4 and 6. Its complete 272-room index explicitly records held-out rooms as `NOT_REQUESTED`; these are not no-view exclusions. Every requested training room must be verified or explicitly `NO_REGISTERED_VIEWS`. A historical 23-room Area-3 index is insufficient.
-
-The shared path also retains main's invocation-local integrity checks, batched teacher inference, CUDA correspondence projection and automatic aggregation fallback. Point IDs, visibility rules, raw-coordinate registration, frozen DINOv2-S policy and cache receipts come directly from main. No final-specific source or teacher preprocessing is introduced.
-
-Existing complete all-Area indexes remain usable. Use `CACHE_AREAS=all` for a common cache intended for six-fold aggregation. A train-scoped index and an all-Area index have different sealed identities: never relabel one as the other or reuse checkpoints across changed source/teacher receipts. Keep existing caches untouched and choose new output paths when regeneration is needed.
-
-After preparation, set the existing absolute paths in [local.env.example](../configs/final/local.env.example). Point `S3DIS_SPLIT` to the labels25 file from the split stage. The cohort check below also generates that file if it is missing.
-
-```bash
 test -e _mso/final.env || cp configs/final/local.env.example _mso/final.env
-# Set the matching source, index, split, geometry, output and runtime paths.
+# Fill in the actual persistent paths before sourcing.
 source _mso/final.env
-export PYTHONPATH="$PWD/src:$DITR_ROOT"
+"$PYTHON" -m ditr_dgcnn.protocol create --test-area 5 --label-percent 25 --subset-seed 0 \
+  --source-root "$S3DIS_CACHE_ROOT" --teacher-index "$ALIGNED_INDEX" --output "$S3DIS_SPLIT"
+"$PYTHON" -m ditr_dgcnn.final prepare-geometry --dry-run
+# If normal targets need to be built on the execution host:
+"$PYTHON" -m ditr_dgcnn.final prepare-geometry --execute
 ```
+
+**Cohort integrity.** The audit at `38e7169` reproduced a verified room being falsely moved into no-view exclusions. Structural validation accepted the smaller pool. Current final preflight rederives the whole manifest from the trusted source/index; dataset loading also binds the validated bytes. DINO loaders compare both membership partitions to the index. The separate audit worktree remains independent.
+
+**Independent seal option.** An operator may supply `PIX2POINT_TRUSTED_SPLIT_SHA256` from a separately authenticated, previously validated *complete manifest* release. This permits source-only supervised/evaluation and PCA-only jobs without mounting the teacher inventory. DINO and joint still require the matching index and verified targets. A digest computed from the candidate itself provides no independent evidence. `--expected-split-sha256` only pins the already selected bytes between child commands. The repository supplies neither a signed cache release nor a publisher key. Verify any external signature separately. Geometry receipts bind XYZ, algorithm settings and artifact hashes; physical registration and target quality require real-data checks.
 
 ## First comparison on seed 0 at 25% labels
 
-Use the labels25 manifest for all eleven jobs. The labels100 manifest is optional for this comparison. The three pretrained arms each use every eligible room in `distill_train`. Each trains its own DGCNN with the same sampling schedule. The joint arm feeds one encoder embedding to both pretraining heads.
-
-| Condition | Pretraining target and loss | Supervised initialization |
+| Arm | Pretraining on one DGCNN | Supervised initialization |
 |---|---|---|
-| `scratch` | None | Fresh encoder and segmentation head |
-| `dino_only` | Visible points with aligned frozen 384-D DINOv2-S/14 targets, mean cosine distance | Last encoder and fresh segmentation head |
-| `geometry_only` | Valid local PCA normals from source XYZ, mean of 1 − absolute cosine | Last encoder and fresh segmentation head |
-| `dino_geometry` | Sum of the two independently masked means, both weights 1 | Last shared encoder and fresh segmentation head |
+| `scratch` | None | Fresh DGCNN and segmentation head |
+| `dino_only` | Mean cosine distance to aligned frozen DINOv2-S/14 features at visible points | Last encoder and fresh head |
+| `geometry_only` | Mean sign-invariant cosine distance to local PCA normals at valid points | Last encoder and fresh head |
+| `dino_geometry` | Shared encoder, sum of separately masked DINO and normal losses, both weights 1 | Last shared encoder and fresh head |
 
-**Cohort gate on current final.** The separate audit commit `38e7169` checks both included and excluded rooms against the sealed teacher index. On `626530f`, a manifest can move a verified room to `distill_exclusions` with reason `NO_REGISTERED_VIEWS` and still pass split validation and preflight. Even a deep check only reads targets for the remaining rooms. Geometry-only uses the manifest without opening the teacher cache. This can silently reduce the pool in all three arms. The audit also supports geometry-only verification from an index or a previously trusted digest. Its default manifest-only mode still leaves membership unverified.
+The schedule uses 47 pretraining epochs where applicable, 70 common supervised epochs, 1,024 blocks per epoch, 1,024 points per block and batch size 8. The 51 labeled rooms and the complete eligible pretraining pool are shared across arms. All four perform 13-class pointwise segmentation from XYZRGB. The earliest checkpoint attaining maximal full-room Area-5 `miou_13` supplies the separate selected Area-5 report. All 68 rooms serve both selection and reporting. There is no independent test estimate.
 
-On this branch, rederive the **entire selected manifest** from the trusted source and index before preparing normals or starting a study job. The existing `protocol create` command below compares against an existing output and fails if it differs. Keep the verified file and index fixed across the sequence. A missing inventory, a mismatch, or a failed preflight blocks launch. The count of eligible rooms comes from this comparison.
-
-```bash
-# Bash, from the repository root, with the final environment sourced as above.
-set -eu
-: "${S3DIS_SPLIT:?}" "${ALIGNED_INDEX:?}" "${S3DIS_CACHE_ROOT:?}" "${GEOMETRY_ROOT:?}" "${FINAL_OUTPUT_ROOT:?}"
-"$PYTHON" -m ditr_dgcnn.protocol create --source-root "$S3DIS_CACHE_ROOT" \
-  --teacher-index "$ALIGNED_INDEX" --test-area 5 --label-percent 25 --subset-seed 0 \
-  --output "$S3DIS_SPLIT"
-seals=$(sha256sum -- "$S3DIS_SPLIT" "$ALIGNED_INDEX")
-printf '%s\n' "$seals"  # retain with the run records
-final() {
-  printf '%s\n' "$seals" | sha256sum --check --status || return 1
-  "$PYTHON" -m ditr_dgcnn.final "$@" --backbone dgcnn --seed 0 --labels 25 \
-    --split-manifest "$S3DIS_SPLIT"
-}
-final prepare-geometry --dry-run
-```
-
-If normal caches are missing, `final prepare-geometry --execute` builds them in the separate geometry root. The joint deep preflight checks both sets of target arrays on the entire shared pretraining list. The supervised deep preflight checks the source arrays for all 51 labeled rooms and all 68 selection rooms. Physical alignment and normal quality require inspection of real view registration, coverage and representative normal estimates.
+**W&B destination gate.** The owner confirmed the human Forge workspace `idl-team48` and project `mso-final`. Project creation belongs to the owner. Nonsecret team history and settings did not establish the SDK base URL or SDK entity. Obtain those two values independently from a team-confirmed SDK configuration or successful team run. Authenticate through the SDK and set the confirmation flag only after checking the complete tuple. [Forge team workspace](https://forge.coreweave.com/wandb/idl-team48) · [W&B environment settings](https://docs.wandb.ai/models/track/environment-variables)
 
 ```bash
-check_inputs() {
-  final preflight --stage pretrain --condition dino_geometry --deep &&
-    final preflight --stage pretrain --condition dino_only &&
-    final preflight --stage pretrain --condition geometry_only &&
-    final preflight --stage supervised --condition scratch --deep
-}
+: "${WANDB_BASE_URL:?team-confirmed HTTPS SDK origin}" "${WANDB_ENTITY:?team-confirmed SDK entity}"
+export WANDB_BASE_URL WANDB_ENTITY WANDB_PROJECT=mso-final
+export WANDB_MODE=online PIX2POINT_WANDB_CONFIRMED=1 WANDB_ERROR_REPORTING=false
+"$PYTHON" -m ditr_dgcnn.comparison --dry-run
+"$PYTHON" -m ditr_dgcnn.comparison --preflight
+# When the operator has authorized the full comparison:
+"$PYTHON" -m ditr_dgcnn.comparison --execute --confirm-benchmark
 ```
 
-Use a fresh output root and the pinned GPU runtime. The following Bash function defaults to inspection. Each fine-tune starts a new optimizer and transfers only its own encoder. Every arm uses the same 13-class cross-entropy, 70-epoch fine-tune and XYZRGB pointwise inference. The separate evaluation command loads the earliest checkpoint with maximal full Area-5 validation `miou_13`.
+To operate one arm, add `--arm scratch`, `--arm dino_only`, `--arm geometry_only` or `--arm dino_geometry` to each command. Full execution gates all requested phases before the first optimizer step, including deep source/target checks, runtime imports, device visibility, tracking settings and output collisions. Once local gates pass, operator preflight makes a read-only SDK lookup for the existing project. Every online phase repeats that existence check before run initialization and verifies its results after finish. Subsequent arms in the same output root must match the recorded split, study, code and destination. A failed child stops the sequence.
+
+Each of the eleven phases has a distinct run ID under `pix2point-area5-dgcnn-seed0-labels25`. Training logs actual losses, learning rate, attempted/effective updates and valid-target counts. Supervision also logs full-room selection mIoU per epoch and the selected epoch, score and checkpoint SHA. Evaluation logs the selected checkpoint, supervised run ID, point count, accuracy, mIoU and per-class IoUs. Vendor config/TensorBoard sync, console capture, code and machine metadata are disabled. Predictions, paths, datasets and checkpoint files stay local. Output summaries are in `tracking.json`; separate selected reports are in `labels25/area5_benchmark/metrics.json`.
+
+If completion is recorded as `awaiting_readback`, retry the **existing ID** after fixing destination access or waiting for W&B visibility. The verifier compares numeric metrics with bounded precision tolerance and exact identifiers/counts. After a receipt reaches `finished`, inspect the remaining child argument lists in the preview and execute the outstanding phases with their original paths. A full training resume requires the original online run ID, output directory, checkpoint and identical contract.
 
 ```bash
-four_arms() (
-  set -eu
-  mode=${1:---dry-run}
-  case "$mode" in
-    --dry-run) ;;
-    --execute) check_inputs || return 1 ;;
-    *) return 2 ;;
-  esac
-  for arm in scratch dino_only geometry_only dino_geometry; do
-    run="$FINAL_OUTPUT_ROOT/dgcnn/$arm/seed0"
-    init=()
-    if [[ "$arm" != scratch ]]; then
-      final pretrain --condition "$arm" --output "$run/pretrain" "$mode"
-      init=(--encoder "$run/pretrain/model/encoder_last.pth")
-    fi
-    final supervised --condition "$arm" "${init[@]}" --output "$run/labels25" "$mode"
-    final evaluate --condition "$arm" --checkpoint "$run/labels25/model/model_best.pth" \
-      --output "$run/labels25/area5_benchmark" --confirm-benchmark "$mode"
-  done
-)
-four_arms --dry-run
+"$PYTHON" -m ditr_dgcnn.tracking --verify-finished /path/to/completed/phase/tracking.json
 ```
 
-Run `check_inputs` for a standalone readiness check on prepared assets. When compute is authorized, `four_arms --execute` checks the inputs before launching the first job. Each `labels25/area5_benchmark/metrics.json` contains selected Area-5 performance. Read `area5_validation.jsonl` for the selection history and `updates.jsonl` for actual update and target counts. Seed 0 gives one paired comparison. Area 5 cannot also provide an independent test estimate. The same pretrained encoders can later serve labels100 with the matching source/teacher inventory, seed, condition and study, using the separate labels100 manifest and supervised directories.
-
-## What is shared and what still differs
-
-This integration shares source preparation, teacher caching, data membership and seals with main. Contracts record the integrated main revision as `base_main_sha`; the implementation commit is recorded separately. The final study retains its 1,024 points per block, 1,024 samples per epoch and full-room checkpoint selection. Main's full preset uses different sampling budgets and validation-block selection. Consequently these runs are not automatically compute-matched reproductions of main's baseline. The normal objective and its provisional scale/weight also remain final-study choices.
-
-Area 5 still selects checkpoints and supplies the reported benchmark score. Describe results as selected Area-5 performance; do not claim an untouched test estimate. The final workflow currently supports Area 5, although the common manifest generator supports six folds. Final evaluation writes its own report schema; those reports cannot be passed directly to the imported common six-fold aggregator. Use the main workflow's validated reports for that aggregator.
-
-The earlier [scientific audit](reviews/2026-11-10-scientific-validity.md) records the pre-integration protocol and its limitations. This document supersedes its private subset seed and fixed pretraining-room assumptions. No real common manifest was generated during this integration: the user must supply the generated manifest backed by the existing complete source/index receipts. Tests use synthetic receipts. No full experiment or real-data registration certification was performed.
+Local inventory contained 272 canonical raw room directories and 9,833 nonempty annotation files. The inspected locations lacked a complete registered release, prepared arrays, dense index, PCA targets, real labels25 manifest and final checkpoints. The team NAS was unavailable. The historical Area-3 A100 profile recorded 1,478 MiB peak distillation and 1,462 MiB supervised. It used another protocol and does not establish current AWS throughput. The real eligible-room count, target alignment, normal quality and arm performance remain unmeasured. [Historical hardware and pilot evidence](results/2026-10-22-distill-pilot)

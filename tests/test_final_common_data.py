@@ -1,6 +1,7 @@
 """Final-study extensions preserve the shared manifest's sealed source identity."""
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -18,7 +19,7 @@ def test_geometry_only_keeps_common_membership_without_teacher_access(assets, ma
     split.write_text(json.dumps(manifest))
     dataset = CachedS3DISBlocks(
         str(assets.source), manifest['distill_train'], str(split), phase='distill',
-        use_teacher=False, teacher_index='/must-not-open', npoints=8,
+        use_teacher=False, teacher_index='/must-not-open', trusted_split_sha256=sha256(split), npoints=8,
         deterministic_epoch=True, drop_pretrain_labels=True)
     assert dataset.room_ids == manifest['distill_train']
     sample = dataset[0]
@@ -36,7 +37,7 @@ def test_geometry_only_and_diagnostic_reject_changed_sealed_sources(assets, mani
     split = tmp_path / 'split.json'
     split.write_text(json.dumps(manifest))
     geometry = CachedS3DISBlocks(str(assets.source), manifest['distill_train'], str(split),
-                                phase='distill', use_teacher=False)
+                                phase='distill', use_teacher=False, teacher_index=assets.index)
     diagnostic = S3DISRoomFragments(str(assets.source), [room], str(split), split='diagnostic')
     for dataset in (geometry, diagnostic):
         with pytest.raises(ValueError, match='Source room differs from the sealed protocol'):
@@ -53,7 +54,7 @@ def test_final_loader_consumes_main_train_scoped_cache(assets, tmp_path, budget,
     dataset = CachedS3DISBlocks(
         str(assets.source), manifest['distill_train'], str(split), phase='distill',
         use_teacher=use_teacher, teacher_index=str(index) if use_teacher else '/must-not-open',
-        npoints=8, deterministic_epoch=True, drop_pretrain_labels=True)
+        npoints=8, deterministic_epoch=True, drop_pretrain_labels=True, trusted_split_sha256=sha256(split))
     assert dataset.room_ids == manifest['distill_train']
     assert len(dataset.room_ids) == 203
     assert len(manifest['test']) == 68
@@ -67,7 +68,7 @@ def test_final_loader_consumes_main_train_scoped_cache(assets, tmp_path, budget,
     dataset.set_epoch(1)
     assert dataset._sample_seed(0) != CachedS3DISBlocks(
         str(assets.source), manifest['distill_train'], str(split), phase='distill',
-        use_teacher=False, deterministic_epoch=True)._sample_seed(0)
+        use_teacher=False, trusted_split_sha256=sha256(split), deterministic_epoch=True)._sample_seed(0)
     if not use_teacher:
         assert dataset._teachers == {} and dataset._sealed_teacher_index is None
 
@@ -132,3 +133,63 @@ def test_scoped_protocol_through_final_preflight_and_teacher_sample(assets, tmp_
     assert sample['valid_mask'].all() and 'segment' not in sample
     index.write_text(index.read_text() + '\n')
     assert 'Teacher index differs from common split' in preflight(cfg)['errors']
+
+
+def test_false_exclusion_blocked_by_canonical_inputs_and_independent_seal(assets, tmp_path):
+    path = tmp_path/'split.json'
+    manifest = create_protocol(assets.source, assets.index, label_percent=25, output=path)
+    trusted = sha256(path)
+    room = manifest['distill_train'].pop(0)
+    manifest['distill_exclusions'].append(dict(room_id=room, reason='NO_REGISTERED_VIEWS'))
+    manifest['distill_exclusions'].sort(key=lambda row: row['room_id'])
+    path.write_text(json.dumps(manifest))
+    for arm in ('scratch', 'dino_only', 'geometry_only', 'dino_geometry'):
+        phase = 'supervised' if arm == 'scratch' else 'pretrain'
+        paths = dict(source_root=str(assets.source), teacher_index=str(assets.index))
+        cfg = resolve(load_study(), arm, 0, 25, 'dgcnn', phase, paths, path)
+        assert 'Manifest differs from canonical source and teacher index' in preflight(cfg)['errors']
+        paths.update(trusted_split_sha256=trusted)
+        assert 'Manifest differs from independently trusted SHA256' in preflight(cfg)['errors']
+    cfg = resolve(load_study(), 'geometry_only', 0, 25, 'dgcnn', 'prepare-geometry',
+                  dict(source_root=assets.source, teacher_index=assets.index), path)
+    assert 'Manifest differs from canonical source and teacher index' in preflight(cfg)['errors']
+    for use_teacher in (False, True):
+        with pytest.raises(ValueError, match='membership differs'):
+            CachedS3DISBlocks(assets.source, manifest['distill_train'], path, phase='distill',
+                              use_teacher=use_teacher, teacher_index=assets.index)
+    with pytest.raises(ValueError, match='independently trusted'):
+        CachedS3DISBlocks(assets.source, manifest['distill_train'], path, use_teacher=False)
+
+
+def test_index_relocation_preserves_bytes_or_requires_new_manifest(assets, tmp_path):
+    root = tmp_path/'sender'
+    root.mkdir()
+    index = root/'index.json'
+    rows = scoped_index(assets, [1, 2, 3, 4, 6])
+    for row in rows['rooms']:
+        if row['status'] == 'VERIFIED':
+            teacher = root/'teachers'/row['room_id']
+            teacher.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(row['root'], teacher, copy_function=os.link)
+            row['root'] = str(teacher.relative_to(root))
+    index.write_text(json.dumps(rows))
+    manifest = create_protocol(assets.source, index, label_percent=25)
+    moved = tmp_path/'receiver'
+    root.rename(moved)
+    assert create_protocol(assets.source, moved/'index.json', label_percent=25) == manifest
+    for row in rows['rooms']:
+        if row['status'] == 'VERIFIED':
+            row['root'] = str(root/row['root'])
+    stale = tmp_path/'absolute.json'
+    stale.write_text(json.dumps(rows))
+    with pytest.raises(FileNotFoundError):
+        create_protocol(assets.source, stale, label_percent=25)
+    for row in rows['rooms']:
+        if row['status'] == 'VERIFIED':
+            row['root'] = str(moved/'teachers'/row['room_id'])
+    new = tmp_path/'fresh-index.json'
+    new.write_text(json.dumps(rows))
+    fresh = create_protocol(assets.source, new, label_percent=25)
+    assert fresh['protocol']['teacher_index_sha256'] != manifest['protocol']['teacher_index_sha256']
+    assert fresh['protocol']['teacher_inventory_sha256'] == manifest['protocol']['teacher_inventory_sha256']
+    assert fresh['distill_train'] == manifest['distill_train']

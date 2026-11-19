@@ -49,11 +49,12 @@ def infer_room(model, sample):
     return prediction
 
 
-def evaluate(model, dataset, output=None, contract=None, role='area5_validation'):
+def evaluate(model, dataset, output=None, contract=None, role='area5_validation', *, output_reserved=False):
     matrix = np.zeros((13,13),dtype=np.int64); rooms = []
     if output:
         output = Path(output)
-        output.mkdir(parents=True,exist_ok=False)
+        if not output_reserved:
+            output.mkdir(parents=True, exist_ok=False)
     for i,room in enumerate(dataset.room_ids):
         sample = dataset[i]
         pred = infer_room(model,sample)

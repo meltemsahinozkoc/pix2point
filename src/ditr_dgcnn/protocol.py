@@ -163,6 +163,22 @@ def validate_teacher_scope(index, required_rooms=()):
     return areas
 
 
+def verify_cohort_index(path, manifest, seal_name="the sealed protocol"):
+    """Compare BOTH training partitions with the original index bytes."""
+    index, digest = _read_json(path)
+    if digest != manifest["protocol"]["teacher_index_sha256"]:
+        raise ValueError(f"Teacher index differs from {seal_name}")
+    if not isinstance(index, dict) or index.get("schema_version") != 1 or index.get("complete") is not True:
+        raise ValueError("Teacher index must be a complete schema-1 room inventory")
+    train = set(manifest["train_pool"])
+    validate_teacher_scope(index, train)
+    verified = {row["room_id"] for row in index["rooms"]
+                if row["status"] == "VERIFIED" and row["room_id"] in train}
+    if verified != set(manifest["distill_train"]):
+        raise ValueError("Pretraining membership differs from the sealed teacher index")
+    return index
+
+
 def _teacher_inventory(index_path, sources, required_rooms=()):
     index_path = Path(index_path).expanduser().resolve()
     index, digest = _read_json(index_path)

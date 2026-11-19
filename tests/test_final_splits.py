@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pytest
 from test_cached_ditr_protocol import assets, scoped_index
-from ditr_dgcnn.protocol import create_protocol
+from ditr_dgcnn.protocol import create_protocol, sha256
 from ditr_dgcnn.splits import load_split, select_labeled_rooms
 from ditr_dgcnn.final_config import load_study, resolve, preflight, contract, split_path
 
@@ -31,7 +31,7 @@ def test_all_conditions_share_main_membership(common):
         for condition in study['conditions']:
             for seed in study['seeds']:
                 cfg = resolve(study, condition, seed, budget, 'dgcnn', 'supervised',
-                              dict(source_root=str(source)), path)
+                              dict(source_root=str(source), trusted_split_sha256=sha256(path)), path)
                 for key in ('train_pool', 'labeled_train', 'distill_train', 'val', 'test'):
                     assert cfg['split'][key] == expected[key]
                 assert cfg['split']['protocol']['name'] == 's3dis-area-holdout'

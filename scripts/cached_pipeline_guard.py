@@ -15,9 +15,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from ditr_dgcnn.splits import (CLASS_NAMES, S3DIS_ROOMS, AREA_COUNTS, load_split,
+from ditr_dgcnn.splits import (CLASS_NAMES, S3DIS_ROOMS, AREA_COUNTS, validate_split,
                                validate_room_inventory, select_labeled_rooms, object_sha256)
-from ditr_dgcnn.protocol import evaluation_policy, pretraining_sha256, teacher_policy, validate_teacher_scope
+from ditr_dgcnn.protocol import evaluation_policy, pretraining_sha256, teacher_policy, validate_teacher_scope, verify_cohort_index
 
 DITR_PIN = "f66d1dadb82e97ded7750567a043e4783305b01c"
 PREP_PIN = "2bcba889f35553b06411276459e96e8fe4971857"
@@ -213,8 +213,8 @@ class Pipeline:
                 return dict(train_pool=train, val=heldout, test=heldout, distill_train=list(train),
                             labeled_train=select_labeled_rooms(train, self.label_percent, self.subset_seed))
             return {key: [] for key in ("train_pool", "val", "test", "distill_train", "labeled_train")}
-        split = load_split(path, require_class_names=True)
         self.split_manifest = read_json(path)
+        split = validate_split(self.split_manifest, require_class_names=True)
         marker = self.split_manifest.get("protocol")
         self.benchmark_manifest = isinstance(marker, dict) and marker.get("name") == "s3dis-area-holdout"
         if self.full_protocol and (not self.benchmark_manifest or marker.get("test_area") != self.test_area):
@@ -255,9 +255,9 @@ class Pipeline:
         if not index_path.exists():
             return False, []
         if self.benchmark_manifest and self.split_manifest is not None:
-            if sha256(index_path) != self.split_manifest["protocol"]["teacher_index_sha256"]:
-                raise ValueError("Teacher index differs from the sealed benchmark manifest")
-        index = read_json(index_path)
+            index = verify_cohort_index(index_path, self.split_manifest, "the sealed benchmark manifest")
+        else:
+            index = read_json(index_path)
         if self.full_protocol:
             areas = validate_teacher_scope(index, self.split["train_pool"])
             if self.cache_scope == "all" and len(areas) < 6:

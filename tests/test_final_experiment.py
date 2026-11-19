@@ -53,7 +53,7 @@ def fixture(tmp_path):
     study=load_study();study.update(npoints=8,k=4,emb_dims=32,batch_size=2,samples_per_epoch=4,pretrain_epochs=1,supervised_epochs=1)
     study_path=tmp_path/'study.json';study_path.write_text(json.dumps(study))
     geometry=tmp_path/'geometry'
-    main(['prepare-geometry','--execute','--source-root',str(source),'--geometry-root',str(geometry),'--split-manifest',str(split),'--study',str(study_path)])
+    prepare_geometry(room, geometry/train, train, manifest['distill_train'], NormalSettings(**study['normal_settings']))
     return dict(root=tmp_path,source=source,room=room,split=split,study=study,study_path=study_path,geometry=geometry,index=index)
 
 
@@ -155,11 +155,23 @@ def test_trainer_skip_and_active_objectives(dino,geometry,valid_dino,valid_geome
 @pytest.mark.parametrize('condition',['scratch','dino_only','geometry_only','dino_geometry'])
 def test_four_condition_integration(fixture,condition,monkeypatch):
     from ditr_dgcnn import final_hooks  # register the production selection/checkpoint hooks
-    from ditr_dgcnn.runtime import _worker
+    from ditr_dgcnn.final import run_tracked_training, evaluate_selected
+    from ditr_dgcnn.tracking import destination
+    from test_final_tracking import verify_spool
+    for key, value in dict(WANDB_MODE='offline', WANDB_ENTITY='synthetic-team', WANDB_PROJECT='synthetic-study',
+                           WANDB_BASE_URL='https://offline.invalid').items():
+        monkeypatch.setenv(key, value)
+    target = destination(offline=True)
     from pointcept.models import build_model
     from pointcept.datasets import build_dataset
 
     f = fixture
+    # The private test fixture uses disjoint room IDs with identical point arrays.
+    test_room = 'Area_5/office_2'
+    write_room(f['source'], test_room)
+    manifest = json.loads(f['split'].read_text())
+    manifest['test'] = [test_room]
+    f['split'].write_text(json.dumps(manifest))
     dino = condition in ('dino_only', 'dino_geometry')
     geometry = condition in ('geometry_only', 'dino_geometry')
     paths = dict(source_root=str(f['source']))
@@ -172,7 +184,7 @@ def test_four_condition_integration(fixture,condition,monkeypatch):
         resolved = resolve(f['study'], condition, 0, 25, 'dgcnn', stage, paths, f['split'])
         receipt = preflight(resolved, deep=True)
         assert receipt['status'] == 'PASS', receipt['errors']
-        cfg = runtime_config(resolved, receipt, output, encoder=encoder)
+        cfg = runtime_config(resolved, receipt, output, encoder=encoder, tracking=True)
         (output / 'model').mkdir(parents=True)
         cfg.dump(str(output / 'config.py'))
         sample = build_dataset(cfg.data.train)[0]
@@ -180,7 +192,16 @@ def test_four_condition_integration(fixture,condition,monkeypatch):
         assert ('segment' in sample) == (stage == 'supervised')
         assert ('teacher_features' in sample) == (stage == 'pretrain' and dino)
         assert ('normals' in sample) == (stage == 'pretrain' and geometry)
-        _worker(cfg, 'train')
+        assert cfg.wandb_project is None
+        run_tracked_training(cfg, resolved, target, encoder)
+        history, summary = verify_spool(output, resolved)
+        assert 'train/loss' in history and 'effective_updates' in history
+        if stage == 'pretrain':
+            assert ('train/dino_loss' in history) == dino
+            assert ('train/geometry_loss' in history) == geometry
+            assert 'encoder_sha256' in summary
+        else:
+            assert 'selection/miou_13' in history and 'selected_epoch' in summary
         counts = json.loads((output / 'updates.jsonl').read_text())
         assert counts['effective_updates'] == counts['attempted_updates'] == 2
         assert (counts['valid_dino'] > 0) == (stage == 'pretrain' and dino)
@@ -215,6 +236,18 @@ def test_four_condition_integration(fixture,condition,monkeypatch):
     result = evaluate(model.cuda(), build_dataset(cfg.data.test))
     assert result['evaluated_points'] == 49 and result['rooms'][0]['coverage'] == 1
     assert result['miou_13'] == selected['best_metric_value']
+
+
+    resolved = resolve(f['study'], condition, 0, 25, 'dgcnn', 'evaluate', paths, f['split'])
+    args = SimpleNamespace(checkpoint=output/'model/model_best.pth', diagnostic=False, output=output/'report')
+    reported = evaluate_selected(resolved, preflight(resolved), args, target, 'cpu')
+    assert reported['miou_13'] == result['miou_13']
+    history, summary = verify_spool(args.output, resolved)
+    assert 'iou/wall' in history and 'miou_13' in summary
+    tracking = json.loads((args.output/'tracking.json').read_text())
+    parent = json.loads((output/'tracking.json').read_text())
+    assert tracking['summary']['supervised_run_id'] == parent['run_id'] != tracking['run_id']
+    assert tracking['summary']['role'] == 'area5_benchmark_after_selection'
 
 
 def test_missing_caches_never_shrink_and_no_teacher_for_geometry(fixture):
@@ -364,7 +397,9 @@ def test_real_execution_rejects_alternate_test_stack():
 
 
 def test_benchmark_uses_selection_fragment_settings(fixture, monkeypatch):
-    from ditr_dgcnn.final import evaluate_command
+    from ditr_dgcnn.final import evaluate_selected
+    from contextlib import nullcontext
+    from unittest.mock import Mock
     f = fixture
     f['study']['block_size'] = 0.75
     resolved = resolve(f['study'], 'scratch', 0, 25, 'dgcnn', 'supervised',
@@ -373,17 +408,19 @@ def test_benchmark_uses_selection_fragment_settings(fixture, monkeypatch):
     selection = runtime_config(resolved, receipt, f['root']/'selection')
     model = CachedDGCNNSegmentor(k=4, emb_dims=32)
     checkpoint = f['root']/'selected.pth'
-    torch.save(dict(final_contract=contract(resolved, receipt), state_dict=model.state_dict()), checkpoint)
+    torch.save(dict(final_contract=contract(resolved, receipt), state_dict=model.state_dict(), epoch=1, tracking_run_id='run'), checkpoint)
     captured = {}
     def dataset(**kwargs):
         captured.update(kwargs)
         return object()
     monkeypatch.setattr('ditr_dgcnn.final.initialize_runtime', lambda: None)
     monkeypatch.setattr('ditr_dgcnn.data.S3DISRoomFragments', dataset)
-    monkeypatch.setattr('ditr_dgcnn.evaluation.evaluate', lambda *args: {})
+    monkeypatch.setattr('ditr_dgcnn.evaluation.evaluate', lambda *args, **kw: dict(miou_13=0., overall_accuracy=0., evaluated_points=1, per_class={}))
     monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
     monkeypatch.setattr(torch.nn.Module, 'cuda', lambda self: self)
-    evaluate_command(resolved, receipt, SimpleNamespace(checkpoint=checkpoint, diagnostic=False, output=f['root']/'eval'))
+    monkeypatch.setattr('ditr_dgcnn.final.completed_artifact', lambda *a: dict(run_id='run',summary=dict(selected_epoch=1,selected_miou_13=0.,selected_checkpoint_sha256=sha256(checkpoint))))
+    monkeypatch.setattr('ditr_dgcnn.final.tracked_phase', lambda *a: nullcontext((Mock(), {})))
+    evaluate_selected(resolved, receipt, SimpleNamespace(checkpoint=checkpoint, diagnostic=False, output=f['root']/'eval'), {}, 'cpu')
     assert captured.get('block_size', 1.5) == selection.data.test.block_size
     assert captured.get('seed', 0) == selection.data.test.seed
     assert captured['max_points'] == selection.data.test.max_points
@@ -420,6 +457,7 @@ def test_common_encoder_reused_across_label_budgets():
 
 @pytest.mark.parametrize('operation,condition,extra', [
     ('pretrain', 'dino_only', []),
+    ('prepare-geometry', 'geometry_only', []),
     ('supervised', 'scratch', []),
     ('evaluate', 'scratch', ['--confirm-benchmark']),
 ])

@@ -63,11 +63,12 @@ def _checked_rooms(rooms, split_path, split, *, manifest=None):
     return list(rooms)
 
 
-def _teacher_mapping(teacher_index, teacher_roots):
+def _teacher_mapping(teacher_index, teacher_roots, index=None):
     paths, records, unavailable = {}, {}, {}
     if teacher_index is not None:
         index_path = _path(teacher_index)
-        index = json.loads(index_path.read_text())
+        if index is None:
+            index = json.loads(index_path.read_text())
         if not isinstance(index, dict) or not isinstance(index.get("rooms"), list):
             raise ValueError("teacher_index must contain a rooms list")
         seen = set()
@@ -128,13 +129,16 @@ class _RoomDataset(Dataset):
     class_names = CLASSES
     num_classes = len(CLASSES)
 
-    def _configure_rooms(self, room_cache_root, rooms, split_path, split, transform):
+    def _configure_rooms(self, room_cache_root, rooms, split_path, split, transform, trusted_split_sha256):
         if transform not in (None, []):
             raise ValueError("Transforms after point-ID sampling are disabled")
         self.room_cache_root = _path(room_cache_root)
         self.split_path = _path(split_path)
         self.split = split
-        manifest = json.loads(self.split_path.read_text())
+        payload = self.split_path.read_bytes()
+        if trusted_split_sha256 is not None and hashlib.sha256(payload).hexdigest() != trusted_split_sha256:
+            raise ValueError("Manifest differs from independently trusted SHA256")
+        manifest = json.loads(payload)
         self.room_ids = _checked_rooms(rooms, split_path, split, manifest=manifest)
         self._sealed_protocol = manifest.get("protocol")
         self._sealed_sources = manifest["source_rooms"] if self._sealed_protocol is not None else None
@@ -145,6 +149,7 @@ class _RoomDataset(Dataset):
         self._loaded = {}
         self._teachers = {}
         self._rng = None
+        return manifest
 
     def _reset_process(self):
         if self._pid != os.getpid():
@@ -231,7 +236,7 @@ class CachedS3DISBlocks(_RoomDataset):
     def __init__(self, room_cache_root, rooms, split_path, phase="distill", npoints=1024,
                  samples_per_epoch=256, teacher_index=None, teacher_roots=None,
                  seed=0, loop=1, block_size=1.5, voxel_size=.02, transform=None,
-                 allow_missing_teacher_rooms=False, use_teacher=True, geometry_root=None, normal_settings=None, deterministic_epoch=False, drop_pretrain_labels=False):
+                 allow_missing_teacher_rooms=False, use_teacher=True, geometry_root=None, normal_settings=None, deterministic_epoch=False, drop_pretrain_labels=False, trusted_split_sha256=None):
         if phase not in ("distill", "finetune", "val"):
             raise ValueError("phase must be distill, finetune, or val")
         self.deterministic_epoch = deterministic_epoch
@@ -246,7 +251,7 @@ class CachedS3DISBlocks(_RoomDataset):
         self.normal_settings = NormalSettings(**(normal_settings or {}))
         self._geometry = {}
         split = {"distill": "distill", "finetune": "train", "val": "val"}[phase]
-        self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
+        manifest = self._configure_rooms(room_cache_root, rooms, split_path, split, transform, trusted_split_sha256)
         self.requested_rooms = list(self.room_ids)
         self.npoints = _positive_int(npoints, "npoints")
         self.samples_per_epoch = _positive_int(samples_per_epoch, "samples_per_epoch")
@@ -263,6 +268,12 @@ class CachedS3DISBlocks(_RoomDataset):
         self.teacher_roots, self._teacher_records = {}, {}
         if phase == "distill" and allow_missing_teacher_rooms and self._sealed_protocol is not None:
             raise ValueError("Reference membership cannot shrink on missing teacher rooms")
+        checked_index = None
+        if phase == "distill" and self._sealed_protocol and (use_teacher or trusted_split_sha256 is None):
+            if not teacher_index or teacher_roots is not None:
+                raise ValueError("Area-holdout distillation requires its sealed teacher_index without overrides or independently trusted manifest SHA256 for geometry")
+            from .protocol import verify_cohort_index
+            checked_index = verify_cohort_index(_path(teacher_index), manifest)
         if phase == "distill" and use_teacher:
             if teacher_index is None and teacher_roots is None:
                 raise ValueError("Distillation requires teacher_index or teacher_roots")
@@ -273,7 +284,7 @@ class CachedS3DISBlocks(_RoomDataset):
                 if sha256(self._sealed_teacher_index) != self._sealed_protocol["teacher_index_sha256"]:
                     raise ValueError("Teacher index differs from the sealed protocol")
                 teacher_index = self._sealed_teacher_index
-            paths, records, unavailable = _teacher_mapping(teacher_index, teacher_roots)
+            paths, records, unavailable = _teacher_mapping(teacher_index, teacher_roots, checked_index)
             included = []
             for room_id in self.room_ids:
                 if room_id in unavailable:
@@ -361,10 +372,10 @@ class S3DISRoomFragments(_RoomDataset):
 
     def __init__(self, room_cache_root, rooms, split_path, max_points=2048,
                  block_size=1.5, smoke_max_points=None, transform=None, loop=1, seed=0,
-                 split="val"):
+                 split="val", trusted_split_sha256=None):
         if split not in ("val", "test", "diagnostic"):
             raise ValueError("Room fragment split must be val or test")
-        self._configure_rooms(room_cache_root, rooms, split_path, split, transform)
+        self._configure_rooms(room_cache_root, rooms, split_path, split, transform, trusted_split_sha256)
         self.max_points = _positive_int(max_points, "max_points")
         if not np.isfinite(block_size) or block_size <= 0:
             raise ValueError("block_size must be positive and finite")

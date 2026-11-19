@@ -92,6 +92,8 @@ class CachedEncoderLoader(HookBase):
             "head_unchanged": True,
             "pretraining_contract": checkpoint.get("meta", {}).get("final_contract"),
         }
+        if getattr(self.trainer.cfg, "tracking_parent_run_id", None):
+            receipt["pretrain_run_id"] = self.trainer.cfg.tracking_parent_run_id
         path = Path(self.trainer.cfg.save_path) / "encoder_transfer.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".json.tmp")

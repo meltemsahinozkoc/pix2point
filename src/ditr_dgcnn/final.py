@@ -4,10 +4,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from .tracking import completed_artifact, destination, tracked_phase
 from .final_config import ROOT,load_study,plan,resolve,preflight,contract,digest,source_path
 
 
-def runtime_config(resolved, receipt, save_path, encoder=None, resume=None):
+def runtime_config(resolved, receipt, save_path, encoder=None, resume=None, *, tracking=False):
     from pointcept.utils.config import Config
     from .runtime import DITR_REVISION
     cfg=Config.fromfile(str(ROOT/'configs/cached_dgcnn/runtime.py'))
@@ -17,6 +18,7 @@ def runtime_config(resolved, receipt, save_path, encoder=None, resume=None):
     cfg.batch_size=s['batch_size'];cfg.batch_size_val=1;cfg.batch_size_test=1
     cfg.num_worker=1  # upstream default_setup multiplies model seed by workers
     cfg.full_room_validation=not pre;cfg.evaluate=not pre;cfg.weight=resume;cfg.resume=bool(resume)
+    cfg.wandb_project = None  # Official tracker accepts only an allowlist of metrics and IDs.
     cfg.final_contract=contract(r,receipt)
     cfg.final_contract['official_revision']=DITR_REVISION
     cfg.final_contract['implementation_sha']=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
@@ -27,12 +29,12 @@ def runtime_config(resolved, receipt, save_path, encoder=None, resume=None):
                rooms=split['distill_train'] if pre else split.get('labeled_train',split['train_pool']),
                phase='distill' if pre else 'finetune',npoints=s['npoints'],samples_per_epoch=s['samples_per_epoch'],
                seed=r['seed'],block_size=s['block_size'],voxel_size=s['voxel_size'],loop=1,deterministic_epoch=True,
-               drop_pretrain_labels=True)
+               drop_pretrain_labels=True, trusted_split_sha256=r['split_sha256'])
     if pre:
         train.update(use_teacher=bool(r['dino_weight']),teacher_index=r['paths'].get('teacher_index') if r['dino_weight'] else None,
                      geometry_root=r['paths'].get('geometry_root') if r['geometry_weight'] else None,normal_settings=s['normal_settings'])
     test=dict(type='S3DISRoomFragments',room_cache_root=r['paths']['source_root'],split_path=r['split_path'],
-              rooms=split['val'],split='val',max_points=2048,block_size=s['block_size'],seed=0)
+              rooms=split['val'],split='val',trusted_split_sha256=r['split_sha256'],max_points=2048,block_size=s['block_size'],seed=0)
     from .splits import CLASS_NAMES
     cfg.data=dict(num_classes=13,ignore_index=-1,names=CLASS_NAMES,train=train,test=test)
     cfg.hooks=[dict(type='FinalCheckpointLoader',strict=True)]
@@ -43,10 +45,13 @@ def runtime_config(resolved, receipt, save_path, encoder=None, resume=None):
     if not pre: cfg.hooks.append(dict(type='FullRoomEvaluator'))
     cfg.hooks.append(dict(type='FinalCheckpointSaver'))
     if pre: cfg.hooks.append(dict(type='CachedEncoderSaver',filename='encoder_last.pth'))
+    if tracking:
+        cfg.hooks.append(dict(type='FinalTrackingMetrics'))
     return cfg
 
 
 def initialize_runtime():
+    os.environ['WANDB_ERROR_REPORTING'] = 'false'
     import sys
     import torch
     if sys.version_info[:2] != (3,11) or torch.__version__.split('+')[0] != '2.4.1':
@@ -60,11 +65,12 @@ def initialize_runtime():
 
 
 def train(resolved,receipt,args):
+    target = destination()
     initialize_runtime()
     import torch
     if not torch.cuda.is_available(): raise RuntimeError('Real training requires a visible CUDA device; CPU synthetic tests are separate')
-    cfg=runtime_config(resolved,receipt,args.output,args.encoder,args.resume)
-    from .runtime import validate_run_paths,validate_runtime_config,_worker
+    cfg=runtime_config(resolved,receipt,args.output,args.encoder,args.resume,tracking=True)
+    from .runtime import validate_run_paths,validate_runtime_config
     validate_runtime_config(cfg);validate_run_paths('train',cfg)
     output=Path(cfg.save_path)
     if args.resume:
@@ -80,35 +86,89 @@ def train(resolved,receipt,args):
                       runtime_config_sha256=digest(cfg._cfg_dict.to_dict()),scheduled_updates=cfg.epoch*(resolved['study']['samples_per_epoch']//cfg.batch_size),
                       environment=dict(torch=torch.__version__,cuda=torch.version.cuda,device=torch.cuda.get_device_name(0)))
         (output/'run_manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    _worker(cfg,'train')
+    run_tracked_training(cfg, resolved, target, args.encoder)
+
+
+def run_tracked_training(cfg, resolved, target, encoder=None):
+    import torch
+    from .cache import sha256
+    from .runtime import _worker
+    output = Path(cfg.save_path)
+    if cfg.wandb_project or not any(h['type'] == 'FinalTrackingMetrics' for h in cfg.hooks):
+        raise ValueError('Final jobs require the dedicated metric hook and disabled vendor W&B')
+    with tracked_phase(resolved, target, output, resume=cfg.resume) as (run, summary):
+        cfg.tracking_run_id = run.id
+        if encoder and not cfg.resume:
+            parent = completed_artifact(encoder, resolved, target, 'pretrain', 'encoder_sha256')
+            summary.update(pretrain_run_id=parent['run_id'], encoder_sha256=parent['summary']['encoder_sha256'])
+            cfg.tracking_parent_run_id = parent['run_id']
+            for hook in cfg.hooks:
+                if hook['type'] == 'CachedEncoderLoader':
+                    hook['expected_sha256'] = summary['encoder_sha256']
+        if cfg.resume and resolved['stage'] == 'supervised' and resolved['condition'] != 'scratch':
+            transfer = json.loads((output/'encoder_transfer.json').read_text())
+            summary.update(pretrain_run_id=transfer['pretrain_run_id'], encoder_sha256=transfer['checkpoint_sha256'])
+        _worker(cfg, 'train')
+        counts = json.loads((output/'updates.jsonl').read_text().splitlines()[-1])
+        if counts['epoch'] != cfg.epoch or counts['effective_updates'] < 1 or 'train/loss' not in summary:
+            raise RuntimeError('Missing completed training updates')
+        summary.update(counts)
+        if resolved['stage'] == 'pretrain':
+            summary['encoder_sha256'] = sha256(output/'model/encoder_last.pth')
+        else:
+            best = output/'model/model_best.pth'
+            state = torch.load(best, map_location='cpu', weights_only=True)
+            summary.update(selected_epoch=state['epoch'], selected_miou_13=state['best_metric_value'],
+                           selected_checkpoint_sha256=sha256(best))
+
 
 
 def evaluate_command(resolved,receipt,args):
     initialize_runtime()
     import torch
+    if not torch.cuda.is_available(): raise RuntimeError('Real evaluation requires the prepared GPU runtime')
+    return evaluate_selected(resolved, receipt, args, destination(), 'cuda')
+
+
+def evaluate_selected(resolved, receipt, args, target, device):
+    import torch
     from pointcept.models import build_model
     from .data import S3DISRoomFragments
     from .evaluation import evaluate
-    state=torch.load(args.checkpoint,map_location='cpu',weights_only=False)
+    parent = completed_artifact(args.checkpoint, resolved, target, 'supervised', 'selected_checkpoint_sha256')
+    state=torch.load(args.checkpoint,map_location='cpu',weights_only=True)
     checkpoint_contract=state.get('final_contract',{})
     # Validate scientific identity against the selected supervised job, not eval-stage cache identity.
     expected=contract(dict(resolved,stage='supervised'),receipt)
-    for key in ('protocol','split_train','pretrain_rooms','benchmark','labeled_rooms','condition','backbone','seed','study_sha256'):
+    for key in ('stage','split_sha256','protocol','split_train','pretrain_rooms','benchmark','labeled_rooms','condition','backbone','seed','study_sha256'):
         if checkpoint_contract.get(key)!=expected[key]: raise ValueError(f'Checkpoint/evaluation mismatch: {key}')
     saved_sources=checkpoint_contract.get('cache_identities',{}).get('sources',{})
     for room,identity in receipt['identities']['sources'].items():
         if saved_sources.get(room)!=identity: raise ValueError(f'Checkpoint/evaluation source mismatch: {room}')
     model=build_model(dict(type='CachedDGCNNSegmentor',k=resolved['study']['k'],emb_dims=resolved['study']['emb_dims'],backbone=resolved['backbone']))
     model.load_state_dict(state['state_dict'],strict=True)
-    if not torch.cuda.is_available(): raise RuntimeError('Real evaluation requires the prepared GPU runtime')
-    model.cuda().eval()
+    model.to(device).eval()
     split=resolved['split']
     dataset=S3DISRoomFragments(room_cache_root=resolved['paths']['source_root'],rooms=['Area_1/office_10'] if args.diagnostic else split['test'],
                               split_path=resolved['split_path'],split='diagnostic' if args.diagnostic else 'test',max_points=2048,
-                              block_size=resolved['study']['block_size'],seed=0)
+                              block_size=resolved['study']['block_size'],seed=0,trusted_split_sha256=resolved['split_sha256'])
     from .cache import sha256
     identity=dict(checkpoint_contract,checkpoint_sha256=sha256(args.checkpoint))
-    return evaluate(model,dataset,args.output,identity,'training_room_diagnostic' if args.diagnostic else 'area5_benchmark_after_selection')
+    role = 'training_room_diagnostic' if args.diagnostic else 'area5_benchmark_after_selection'
+    if identity['checkpoint_sha256'] != parent['summary']['selected_checkpoint_sha256']:
+        raise ValueError('Selected checkpoint changed during load')
+    if parent['run_id'] != state.get('tracking_run_id') or parent['summary']['selected_epoch'] != state['epoch']:
+        raise ValueError('Selected checkpoint run or epoch mismatch')
+    output = Path(args.output)
+    output.mkdir(parents=True, exist_ok=False)
+    with tracked_phase(resolved, target, output) as (run, summary):
+        result = evaluate(model,dataset,output,identity,role,output_reserved=True)
+        summary.update(supervised_run_id=parent['run_id'], selected_epoch=state['epoch'],
+                       selected_checkpoint_sha256=identity['checkpoint_sha256'], role=role,
+                       selection_miou_13=parent['summary']['selected_miou_13'])
+        summary.update({key: result[key] for key in ('miou_13','overall_accuracy','evaluated_points')})
+        run.log({**summary, **{f'iou/{name}': row['iou'] for name,row in result['per_class'].items()}})
+        return result
 
 
 def main(argv=None):
@@ -123,6 +183,8 @@ def main(argv=None):
     parser.add_argument('--source-root',default=os.environ.get('S3DIS_CACHE_ROOT'))
     parser.add_argument('--geometry-root',default=os.environ.get('GEOMETRY_ROOT'))
     parser.add_argument('--teacher-index',default=os.environ.get('ALIGNED_INDEX'))
+    parser.add_argument('--expected-split-sha256', help='Pin bytes across jobs; canonical verification still applies')
+    parser.add_argument('--trusted-split-sha256',default=os.environ.get('PIX2POINT_TRUSTED_SPLIT_SHA256'))
     parser.add_argument('--output');parser.add_argument('--encoder');parser.add_argument('--checkpoint');parser.add_argument('--resume')
     parser.add_argument('--execute',action='store_true');parser.add_argument('--confirm-benchmark',action='store_true')
     parser.add_argument('--diagnostic',action='store_true')
@@ -137,11 +199,13 @@ def main(argv=None):
         if args.operation=='evaluate' and not args.confirm_benchmark and not args.diagnostic:
             parser.error('Final Area-5 benchmark requires --confirm-benchmark; this is the same Area used for selection')
     stage=args.stage if args.operation=='preflight' else args.operation
-    common_stage = stage in ('pretrain', 'supervised', 'evaluate')
+    common_stage = stage in ('pretrain', 'supervised', 'evaluate', 'prepare-geometry')
     if stage in ('visualize','profile'): stage='supervised'
     try:
-        paths = dict(source_root=args.source_root, geometry_root=args.geometry_root, teacher_index=args.teacher_index)
+        paths = dict(source_root=args.source_root, geometry_root=args.geometry_root, teacher_index=args.teacher_index, trusted_split_sha256=args.trusted_split_sha256)
         cfg = resolve(study, args.condition, args.seed, args.labels, args.backbone, stage, paths, args.split_manifest)
+        if args.expected_split_sha256 and cfg['split_sha256'] != args.expected_split_sha256:
+            raise ValueError('Manifest differs from the comparison fingerprint')
         if common_stage and not args.dry_run and not isinstance(cfg['split'].get('protocol'), dict):
             raise ValueError('Final experiments require the common area-holdout manifest from ditr_dgcnn.protocol')
     except (ValueError, OSError) as error:
@@ -156,6 +220,8 @@ def main(argv=None):
         if not args.output: parser.error('--output is required')
         from .profiling import profile
         return profile(cfg,args.output)
+    if args.operation in ('pretrain','supervised','evaluate'):
+        destination()
     receipt=preflight(cfg,args.deep)
     if args.operation=='preflight':
         print(json.dumps(receipt,indent=2));return receipt

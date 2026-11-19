@@ -18,6 +18,7 @@ class FullRoomEvaluator(HookBase):
         dataset = S3DISRoomFragments(**{k:v for k,v in cfg.data.test.items() if k!='type'})
         role = 'area5_validation' if isinstance(cfg.final_contract['protocol'], dict) and cfg.final_contract['protocol'].get('name')=='s3dis-area-holdout' else 'legacy_validation'
         result = evaluate(self.trainer.model,dataset,contract=cfg.final_contract,role=role)
+        self.trainer.comm_info['full_room_metrics'] = {k: result[k] for k in ('miou_13', 'overall_accuracy', 'evaluated_points')}
         result['epoch'] = self.trainer.epoch+1
         with (Path(cfg.save_path)/(role+'.jsonl')).open('a') as stream:
             stream.write(json.dumps(result)+'\n')
@@ -38,6 +39,7 @@ class FinalCheckpointSaver(CheckpointSaver):
             if state['epoch'] != self.trainer.epoch+1:
                 continue
             state['final_contract'] = json.loads(json.dumps(self.trainer.cfg.final_contract))
+            state['tracking_run_id'] = getattr(self.trainer.cfg, 'tracking_run_id', None)
             state['counters'] = self.trainer.final_counters
             state['python_rng'] = random.getstate()
             numpy_rng = np.random.get_state()
@@ -56,6 +58,8 @@ class FinalCheckpointLoader(CheckpointLoader):
         cfg = self.trainer.cfg
         if cfg.resume:
             state = torch.load(cfg.weight,map_location='cpu',weights_only=False)
+            if state.get('tracking_run_id') != getattr(cfg, 'tracking_run_id', None):
+                raise ValueError('Checkpoint belongs to a different tracking run')
             if state.get('final_contract') != dict(cfg.final_contract):
                 raise ValueError('Incompatible full-checkpoint resume contract')
         super().before_train()
@@ -67,3 +71,26 @@ class FinalCheckpointLoader(CheckpointLoader):
             torch.set_rng_state(state['torch_rng'])
             if state['cuda_rng']:
                 torch.cuda.set_rng_state_all(state['cuda_rng'])
+
+
+@HOOKS.register_module()
+class FinalTrackingMetrics(HookBase):
+    """Log numeric outputs after the actual update and full-room selection."""
+    def after_step(self):
+        from .tracking import active_phase
+        run, summary = active_phase.get()
+        t = self.trainer
+        values = t.comm_info['model_output_dict']
+        keys = ('loss', 'dino_loss', 'geometry_loss', 'skipped_batch')
+        row = {f'train/{key}': float(values[key].detach()) for key in keys if key in values}
+        summary.update(row)
+        run.log(dict(row, epoch=t.epoch + 1, learning_rate=t.optimizer.param_groups[0]['lr'],
+                     **t.final_counters))
+
+    def after_epoch(self):
+        if self.trainer.cfg.evaluate:
+            from .tracking import active_phase
+            run, _ = active_phase.get()
+            result = self.trainer.comm_info['full_room_metrics']
+            run.log({**{f'selection/{k}': v for k, v in result.items()},
+                           'epoch': self.trainer.epoch + 1, 'selection/best_miou_13': self.trainer.best_metric_value})
