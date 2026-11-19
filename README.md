@@ -2,6 +2,8 @@
 
 Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentation. The pipeline uses the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed dense targets and Meltem's preserved model. Student training and inference use XYZRGB only.
 
+**Starting from the shared encoder?** Fine-tune on S3DIS with the 100-epoch DGCNN encoder and either the 25% or 100% labeled-room split. The release includes setup instructions for your own server. [Download the Area 5 encoder and splits](https://github.com/meltemsahinozkoc/pix2point/releases/tag/s3dis-area5-distilled-v1)
+
 ## 1. Install the data
 
 Download raw **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and all **Stanford2D3DS no_xyz areas** from [Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf): `area_1`, `area_2`, `area_3`, `area_4`, `area_5a`, `area_5b`, `area_6`. Use original S3DIS coordinates; the separate `Aligned_Version` does not match this raw-coordinate camera pipeline. The no_xyz archives supply RGB, depth and poses; XYZRGB points come from S3DIS. Dataset access may require sign-in.
