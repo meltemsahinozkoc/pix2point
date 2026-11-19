@@ -2,7 +2,7 @@
 
 Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentation. The pipeline uses the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed dense targets and Meltem's preserved model. Student training and inference use XYZRGB only.
 
-**Starting from the shared encoder?** Fine-tune on S3DIS with the 100-epoch DGCNN encoder and either the 25% or 100% labeled-room split. The release includes setup instructions for your own server. [Download the Area 5 encoder and splits](https://github.com/meltemsahinozkoc/pix2point/releases/tag/s3dis-area5-distilled-v1)
+**Starting from the shared encoder?** Fine-tune on S3DIS with the 100-epoch DGCNN encoder and either the 25% or 100% labeled-room split. The ZIP is included in this checkout. [Encoder, splits, and setup guide](checkpoints/s3dis-area5-distilled-v1)
 
 ## 1. Install the data
 
