@@ -33,6 +33,7 @@ class Release:
     encoder: bytes
     train_records: dict
     identity: dict
+    heldout_records: dict
 
 
 def load_release(bundle=None):
@@ -63,7 +64,9 @@ def load_release(bundle=None):
                     split_sha256=sha256(split_bytes).hexdigest(), labeled_room_sha256=room_hash(rooms),
                     labeled_rooms=len(rooms), heldout_rooms=len(heldout), distill_rooms=199,
                     pretraining_sha256=settings['pretraining_sha256'])
-    return Release(encoder, {room: manifest['source_rooms'][room] for room in rooms}, identity)
+    records = manifest['source_rooms']
+    return Release(encoder, {room: records[room] for room in rooms}, identity,
+                   {room: records[room] for room in heldout})
 
 
 def training_path(root, room_id, records):
@@ -104,7 +107,19 @@ def prepare_training_room(raw_root, output_root, room_id, records):
 
 
 def read_training_room(root, room_id, records):
-    directory = training_path(root, room_id, records)
+    return _read_verified_room(training_path(root, room_id, records), room_id, records)
+
+
+def read_heldout_room(root, room_id, records):
+    if room_id not in records or not room_id.startswith('Area_5/'):
+        raise ValueError('Only the sealed held-out room roster can be scored')
+    directory = root / room_id
+    if directory != directory.resolve():
+        raise ValueError('Held-out room must be local to its stated root')
+    return _read_verified_room(directory, room_id, records)
+
+
+def _read_verified_room(directory, room_id, records):
     meta = json.loads(local_file(directory / 'metadata.json').read_bytes())
     expected = records[room_id]
     n = expected['num_points']
@@ -122,6 +137,8 @@ def read_training_room(root, room_id, records):
         if array.shape != shape or array.dtype != dtype:
             raise ValueError(f'Released source array layout differs: {room_id}/{filename}')
         arrays.append(array)
+    if not np.isfinite(arrays[0]).all() or np.any((arrays[2] < 0) | (arrays[2] >= len(CLASS_NAMES))):
+        raise ValueError(f'Nonfinite coordinates or invalid semantic class IDs: {room_id}')
     return Room(*room_id.split('/'), *arrays)
 
 

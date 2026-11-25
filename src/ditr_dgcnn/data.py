@@ -14,6 +14,7 @@ from torch.utils.data import Dataset, get_worker_info
 
 from .cache import AlignedTeacherCache, sha256
 from .protocol import teacher_policy
+from .room_fragments import room_fragments
 from .splits import validate_split
 from pointcept.datasets.builder import DATASETS
 
@@ -403,36 +404,11 @@ class S3DISRoomFragments(_RoomDataset):
             selected = np.linspace(0, n - 1, self.smoke_max_points, dtype=np.int64)
         else:
             selected = np.arange(n, dtype=np.int64)
-        xyz = room.xyz[selected]
-        minimum = room.xyz.min(0)
-        maximum_xy = room.xyz[:, :2].max(0)
-        cells = np.floor((xyz[:, :2] - minimum[:2]) / self.block_size).astype(np.int64)
-        order = np.lexsort((selected, cells[:, 1], cells[:, 0]))
-        sorted_cells = cells[order]
-        boundaries = np.r_[0, np.flatnonzero(np.any(np.diff(sorted_cells, axis=0), axis=1)) + 1, len(order)]
-        fragments = []
-        for start, stop in zip(boundaries[:-1], boundaries[1:]):
-            center = minimum[:2] + (sorted_cells[start] + .5) * self.block_size
-            low, high = minimum[:2] + self.block_size / 2, maximum_xy - self.block_size / 2
-            center = np.where(high >= low, np.clip(center, low, high), (minimum[:2] + maximum_xy) / 2)
-            origin = np.array([*center, minimum[2]])
-            # Randomize across the whole spatial cell before bounded chunks.
-            # A stable room/cell seed keeps fragments identical across processes.
-            seed_key = json.dumps([room_id, int(sorted_cells[start, 0]),
-                                   int(sorted_cells[start, 1]), self.seed]).encode()
-            cell_seed = int.from_bytes(hashlib.sha256(seed_key).digest()[:16], "little")
-            cell_order = order[start:stop].copy()
-            np.random.default_rng(cell_seed).shuffle(cell_order)
-            for offset in range(0, len(cell_order), self.max_points):
-                selected_positions = cell_order[offset:offset + self.max_points]
-                room_point_ids = selected[selected_positions]
-                features = np.hstack([room.xyz[room_point_ids] - origin,
-                                      room.rgb[room_point_ids] / 255.]).astype(np.float32)
-                fragments.append(dict(coord=torch.from_numpy(features[:, :3].copy()),
-                                      feat=torch.from_numpy(features),
-                                      index=torch.from_numpy(selected_positions.copy()),
-                                      point_ids=torch.from_numpy(room_point_ids.copy()),
-                                      offset=torch.tensor([len(room_point_ids)], dtype=torch.int64)))
+        fragments = [dict(coord=torch.from_numpy(features[:, :3].copy()),
+                          feat=torch.from_numpy(features), index=torch.from_numpy(index.copy()),
+                          point_ids=torch.from_numpy(ids.copy()), offset=torch.tensor([len(ids)], dtype=torch.int64))
+                     for features, index, ids in room_fragments(room, room_id, selected, self.block_size,
+                                                               self.max_points, self.seed)]
         indices = np.concatenate([fragment["index"].numpy() for fragment in fragments])
         visits = np.bincount(indices, minlength=len(selected))
         if len(indices) != len(selected) or len(visits) != len(selected) or not np.all(visits == 1):

@@ -5,6 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,8 @@ from .cache import sha256 as file_sha256
 from .finetuning_data import ROOT, TrainingBlocks, build_geometry, load_release, prepare_training_room
 from .geometry import NormalSettings
 from .objectives import normal_loss
+from .paired_run_state import (atomic_write, read_snapshot, restore_random_state, run_lock,
+                               snapshot, write_json)
 from .splits import room_hash
 
 
@@ -110,7 +113,9 @@ class FineTuningModel(nn.Module):
 
 
 def losses(output, labels, targets, mask, weight):
-    semantic = F.cross_entropy(output['segmentation'], labels)
+    # Equivalent cross-entropy with a deterministic CUDA reduction on pinned Torch 2.4.
+    log_probability = F.log_softmax(output['segmentation'], dim=1)
+    semantic = -log_probability.gather(1, labels.unsqueeze(1)).mean()
     if 'normals' not in output:
         return semantic, semantic, None
     prediction = output['normals'].transpose(1, 2).reshape(-1, 3)
@@ -118,7 +123,7 @@ def losses(output, labels, targets, mask, weight):
     return semantic + weight * geometry, semantic, geometry
 
 
-def load_semantic(path, expected_sha256):
+def load_semantic(path, expected_sha256, *, expected_arm=None, expected_lineage=None, expected_settings=None):
     """Verify a fixed-last checkpoint, remove only the configured normal head, and load strictly."""
     data = path.read_bytes()
     if sha256(data).hexdigest() != expected_sha256:
@@ -127,6 +132,10 @@ def load_semantic(path, expected_sha256):
     if payload['format'] != FORMAT or payload['arm'] not in ARMS:
         raise ValueError('Unexpected course checkpoint format or arm')
     settings = Settings.parse(payload['settings'])
+    if ((expected_arm is not None and payload['arm'] != expected_arm)
+            or (expected_lineage is not None and payload['lineage'] != expected_lineage)
+            or (expected_settings is not None and settings != expected_settings)):
+        raise ValueError('Checkpoint does not match the sealed pair identity')
     if payload['epoch'] != settings.epochs or payload['checkpoint_rule'] != settings.checkpoint_rule:
         raise ValueError('Checkpoint is not the scheduled last epoch')
     widths = settings.normal_head_widths if payload['arm'] == 'normals' else None
@@ -178,108 +187,173 @@ def initialize_models(release, settings):
     return models
 
 
-def train_arm(model, blocks, settings, device, output, arm, lineage, probe):
+def train_arm(model, blocks, settings, device, output, arm, lineage, probe, *, stop=None, interval=100):
     model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=settings.learning_rate, weight_decay=settings.weight_decay)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=settings.epochs,
                                                           eta_min=settings.min_learning_rate)
     rooms = tuple(blocks.rooms)
     n_samples = len(rooms) * settings.samples_per_room
-    history = []
-    for epoch in range(settings.epochs):
-        torch.manual_seed(settings.seed + epoch)
-        model.train()
-        sample_hash = sha256()
-        stats = dict(epoch=epoch + 1, updates=0, point_rows=0, valid_normal_rows=0,
-                     segmentation_loss=0., normal_loss=0. if arm == 'normals' else None,
-                     learning_rate=optimizer.param_groups[0]['lr'])
-        start_time = perf_counter()
-        for start in range(0, n_samples, settings.batch_size):
-            x, y, targets, mask, room_ids, ids = make_batch(
-                blocks, rooms, epoch, start, min(start + settings.batch_size, n_samples), device)
-            for room, sampled_ids in zip(room_ids, ids):
-                sample_hash.update(room.encode() + b'\0' + sampled_ids.astype('<i8', copy=False).tobytes())
-            optimizer.zero_grad(set_to_none=True)
-            prediction = model(x)
-            total, semantic, geometry = losses(prediction, y, targets, mask, settings.normal_loss_weight)
-            if not torch.isfinite(total):
-                raise RuntimeError(f'Nonfinite objective in {arm}, epoch {epoch + 1}')
-            if probe is not None and epoch == 0 and start == 0:
-                probe(arm, model, prediction, geometry)
-            total.backward()
-            optimizer.step()
-            stats['updates'] += 1
-            stats['point_rows'] += y.numel()
-            stats['segmentation_loss'] += semantic.item() * y.numel()
-            if geometry is not None:
-                valid_rows = int(mask.sum())
-                stats['normal_loss'] += geometry.item() * valid_rows
-                stats['valid_normal_rows'] += valid_rows
-        stats['segmentation_loss'] /= stats['point_rows']
-        if stats['normal_loss'] is not None:
-            stats['normal_loss'] /= max(stats['valid_normal_rows'], 1)
-        stats.update(sample_ids_sha256=sample_hash.hexdigest(), seconds=perf_counter() - start_time)
-        history.append(stats)
-        schedule.step()
-        with (output / 'epochs.jsonl').open('a') as log:
-            log.write(json.dumps(stats) + '\n')
+    progress = dict(epoch=0, next_sample=0, updates=0, history=[], current=None)
+    saved = read_snapshot(output, arm, lineage)
+    if saved:
+        payload, state = saved
+        model.load_state_dict(payload['model'], strict=True)
+        progress = payload['progress']
+        if state['status'] == 'complete':
+            if (progress['epoch'] != settings.epochs or progress['next_sample'] != 0
+                    or file_sha256(output / 'model_last.pth') != state['final_sha256']):
+                raise ValueError('Completed arm checkpoint or schedule differs')
+            return dict(epoch=settings.epochs, checkpoint_sha256=state['final_sha256'],
+                        history=progress['history']), 0
+        optimizer.load_state_dict(payload['optimizer'])
+        schedule.load_state_dict(payload['scheduler'])
+        restore_random_state(payload['rng'], device)
+
+    invocation_updates = 0
+    model.train()
+    while progress['epoch'] < settings.epochs:
+        epoch = progress['epoch']
+        if progress['next_sample'] == 0:
+            torch.manual_seed(settings.seed + epoch)
+            progress['current'] = dict(epoch=epoch + 1, updates=0, point_rows=0, valid_normal_rows=0,
+                                       segmentation_loss=0., normal_loss=0. if arm == 'normals' else None,
+                                       learning_rate=optimizer.param_groups[0]['lr'], seconds=0.,
+                                       sample_ids_sha256=sha256().hexdigest())
+        stats = progress['current']
+        start = progress['next_sample']
+        end = min(start + settings.batch_size, n_samples)
+        started = perf_counter()
+        x, y, targets, mask, room_ids, ids = make_batch(blocks, rooms, epoch, start, end, device)
+        sample_hash = sha256(bytes.fromhex(stats['sample_ids_sha256']))
+        for room, sampled_ids in zip(room_ids, ids):
+            sample_hash.update(room.encode() + b'\0' + sampled_ids.astype('<i8', copy=False).tobytes())
+        optimizer.zero_grad(set_to_none=True)
+        prediction = model(x)
+        total, semantic, geometry = losses(prediction, y, targets, mask, settings.normal_loss_weight)
+        if not torch.isfinite(total):
+            raise RuntimeError(f'Nonfinite objective in {arm}, epoch {epoch + 1}')
+        if probe is not None and epoch == 0 and start == 0:
+            probe(arm, model, prediction, geometry)
+        total.backward()
+        optimizer.step()
+        stats['updates'] += 1
+        stats['point_rows'] += y.numel()
+        stats['segmentation_loss'] += semantic.item() * y.numel()
+        if geometry is not None:
+            valid_rows = int(mask.sum())
+            stats['normal_loss'] += geometry.item() * valid_rows
+            stats['valid_normal_rows'] += valid_rows
+        stats['sample_ids_sha256'] = sample_hash.hexdigest()
+        stats['seconds'] += perf_counter() - started
+        invocation_updates += 1
+        progress['updates'] += 1
+        progress['next_sample'] = end
+        epoch_end = end == n_samples
+        if epoch_end:
+            stats['segmentation_loss'] /= stats['point_rows']
+            if stats['normal_loss'] is not None:
+                stats['normal_loss'] /= max(stats['valid_normal_rows'], 1)
+            progress['history'].append(stats)
+            progress.update(epoch=epoch + 1, next_sample=0, current=None)
+            schedule.step()
+        stopping = stop is not None and invocation_updates >= stop
+        if epoch_end or stopping or progress['updates'] % interval == 0:
+            snapshot(output, arm, lineage, progress, model, optimizer, schedule, device)
+            atomic_write(output / 'epochs.jsonl', lambda f: f.writelines(
+                json.dumps(row) + '\n' for row in progress['history']))
+        if stopping:
+            return None, invocation_updates
+
+    # A confirmed completed snapshot can recreate the last weights if interrupted during finalization.
     checkpoint = output / 'model_last.pth'
-    torch.save(dict(format=FORMAT, arm=arm, epoch=settings.epochs, checkpoint_rule=settings.checkpoint_rule,
-                    settings=asdict(settings), lineage=lineage, model=model.cpu().state_dict()), checkpoint)
-    return dict(epoch=settings.epochs, checkpoint_sha256=file_sha256(checkpoint), history=history)
+    payload = dict(format=FORMAT, arm=arm, epoch=settings.epochs, checkpoint_rule=settings.checkpoint_rule,
+                   settings=asdict(settings), lineage=lineage, model=model.cpu().state_dict())
+    atomic_write(checkpoint, lambda f: torch.save(payload, f), binary=True)
+    pointer = output / 'state.json'
+    state = json.loads(pointer.read_text())
+    final_digest = file_sha256(checkpoint)
+    write_json(pointer, dict(state, status='complete', final_sha256=final_digest))
+    return dict(epoch=settings.epochs, checkpoint_sha256=final_digest, history=progress['history']), invocation_updates
 
 
-def run_pair(release, blocks, settings, settings_sha256, device, output, *, fixture_probe=None):
+def run_pair(release, blocks, settings, settings_sha256, device, output, *, fixture_probe=None,
+             resume=False, stop_after_updates=None, snapshot_interval=100):
     rooms = tuple(blocks.rooms)
     scope = 'fixture' if fixture_probe is not None else 'released_training'
     if scope == 'released_training' and rooms != tuple(release.train_records):
         raise ValueError('Training must use the full released 51-room order')
-    modules = ['finetuning_data.py', 'surface_normal_finetuning.py', 'paired_finetuning_smoke.py'] if fixture_probe is not None else [
-        'finetuning_data.py', 'surface_normal_finetuning.py']
+    if ((stop_after_updates is not None and stop_after_updates < 1) or snapshot_interval < 1):
+        raise ValueError('Checkpoint and interruption intervals must be positive')
+    modules = ['finetuning_data.py', 'surface_normal_finetuning.py', 'paired_run_state.py']
+    if fixture_probe is not None:
+        modules.append('paired_finetuning_smoke.py')
+    geometry_hash = sha256(json.dumps({room: cache.metadata['artifact_sha256']
+                                       for room, cache in blocks.targets.items()}, sort_keys=True).encode()).hexdigest()
     lineage = dict(release=release.identity, settings_sha256=settings_sha256, scope=scope,
-                   training_room_sha256=room_hash(rooms), training_rooms=len(rooms),
+                   training_room_sha256=room_hash(rooms), training_rooms=len(rooms), geometry_sha256=geometry_hash,
                    code_revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                   module_sha256={name: file_sha256(Path(__file__).with_name(name)) for name in modules})
-    output.mkdir(parents=True, exist_ok=False)
+                   module_sha256={name: file_sha256(Path(__file__).with_name(name)) for name in modules},
+                   device=str(device), torch_version=str(torch.__version__), cuda_build=torch.version.cuda,
+                   gpu=torch.cuda.get_device_name(device) if device.type == 'cuda' else None)
+    if not resume:
+        output.mkdir(parents=True, exist_ok=False)
+    with run_lock(output):
+        identity = output / 'run_identity.json'
+        if resume:
+            if json.loads(identity.read_text()) != lineage:
+                raise ValueError('Run code, settings, geometry or device differs from the saved run')
+            if (output / 'receipt.json').exists():
+                raise ValueError('Both training arms already completed')
+        else:
+            write_json(identity, lineage)
+        return _train_pair_locked(release, blocks, settings, device, output, lineage, fixture_probe,
+                                  stop_after_updates, snapshot_interval)
+
+
+def _train_pair_locked(release, blocks, settings, device, output, lineage, fixture_probe, stop, interval):
     models = initialize_models(release, settings)
+    rooms = tuple(blocks.rooms)
     xyzrgb = make_batch(blocks, rooms, 0, 0, min(len(rooms), settings.batch_size), device)[0]
-    start_logit_sha = None
+    start_digests = []
     for model in models.values():
         with torch.inference_mode():
-            digest = tensor_digest(model.to(device).eval()(xyzrgb)['segmentation'])
+            start_digests.append(tensor_digest(model.to(device).eval()(xyzrgb)['segmentation']))
         model.cpu()
-        if start_logit_sha is not None and digest != start_logit_sha:
-            raise RuntimeError('Paired starting semantic logits differ')
-        start_logit_sha = digest
+    if len(set(start_digests)) != 1:
+        raise RuntimeError('Paired starting semantic logits differ')
     results = {}
     for arm, model in models.items():
         directory = output / arm
-        directory.mkdir()
-        result = train_arm(model, blocks, settings, device, directory, arm, lineage, fixture_probe)
-        semantic, removed = load_semantic(directory / 'model_last.pth', result['checkpoint_sha256'])
+        directory.mkdir(exist_ok=True)
+        result, used = train_arm(model, blocks, settings, device, directory, arm, lineage, fixture_probe,
+                                 stop=stop, interval=interval)
+        if result is None:
+            return dict(status='paused', arm=arm, lineage=lineage)
+        if stop is not None:
+            stop -= used
+        semantic, removed = load_semantic(directory / 'model_last.pth', result['checkpoint_sha256'],
+                                         expected_arm=arm, expected_lineage=lineage, expected_settings=settings)
         with torch.inference_mode():
             full = model.to(device).eval()(xyzrgb)
             stripped = semantic.to(device)(xyzrgb)
             if set(stripped) != {'segmentation'} or not torch.equal(full['segmentation'], stripped['segmentation']):
                 raise RuntimeError(f'Strict semantic reload differs in {arm}')
         model.cpu()
-        result['removed_normal_head_keys'] = removed
-        result['semantic_reload_verified'] = True
+        result.update(removed_normal_head_keys=removed, semantic_reload_verified=True)
         results[arm] = result
     baseline, normals = (result['history'] for result in results.values())
-    if [r['sample_ids_sha256'] for r in baseline] != [r['sample_ids_sha256'] for r in normals]:
+    if [row['sample_ids_sha256'] for row in baseline] != [row['sample_ids_sha256'] for row in normals]:
         raise RuntimeError('Paired room IDs and original point IDs differ')
     receipt = dict(status='complete', checkpoint_rule=settings.checkpoint_rule, settings=asdict(settings), lineage=lineage,
                    device=str(device), torch_version=str(torch.__version__), cuda_build=torch.version.cuda,
-                   initial_semantic_logits_sha256=start_logit_sha, paired_point_ids=True, area5_access=False,
+                   initial_semantic_logits_sha256=start_digests[0], paired_point_ids=True, area5_access=False,
                    arms=results)
+    write_json(output / 'receipt.json', receipt)
     return receipt
 
 
-def write_receipt(path, receipt):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(receipt, indent=2) + '\n')
-    temporary.replace(path)
+write_receipt = write_json
 
 
 def publish_preparation(destination, action):
@@ -317,6 +391,9 @@ def main(argv=None):
         if command == 'train':
             command_parser.add_argument('--device', required=True, choices=('cpu', 'cuda'))
             command_parser.add_argument('--execute', action='store_true', required=True)
+            command_parser.add_argument('--resume', action='store_true')
+            command_parser.add_argument('--stop-after-updates', type=int, help='Pause after this many new optimizer updates')
+            command_parser.add_argument('--checkpoint-every-updates', type=int, default=100)
     smoke = commands.add_parser('smoke')
     smoke.add_argument('--output', required=True, type=Path)
     smoke.add_argument('--device', default='cpu', choices=('cpu', 'cuda'))
@@ -358,9 +435,12 @@ def main(argv=None):
                                   c.metadata['valid_points'] for c in blocks.targets.values()),
                               settings_sha256=args.approved_settings_sha256)
             else:
+                if args.device == 'cuda':
+                    os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG', ':4096:8')
+                torch.use_deterministic_algorithms(True)
                 result = run_pair(release, blocks, settings, args.approved_settings_sha256, torch.device(args.device),
-                                  args.output.resolve())
-                write_receipt(args.output / 'receipt.json', result)
+                                  args.output.resolve(), resume=args.resume, stop_after_updates=args.stop_after_updates,
+                                  snapshot_interval=args.checkpoint_every_updates)
     print(json.dumps(result, indent=2))
 
 

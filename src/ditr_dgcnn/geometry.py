@@ -30,42 +30,44 @@ class NormalSettings:
             raise ValueError("Invalid degeneracy thresholds")
 
 
-def estimate_normals(xyz, settings=NormalSettings()):
+def estimate_normals(xyz, settings=NormalSettings(), *, query_ids=None):
+    """Fit exact full-room neighborhoods at all rows or a specified sequence of original row IDs."""
     from scipy.spatial import cKDTree
     xyz = np.asarray(xyz, dtype=np.float64)
     if xyz.ndim != 2 or xyz.shape[1] != 3:
         raise ValueError("xyz must be (N,3), in metres")
     finite = np.isfinite(xyz).all(1)
-    normals = np.zeros(xyz.shape, dtype=np.float32)
-    # Codes: 0 valid, 1 nonfinite query, 2 insufficient unique support,
-    # 3 collinear/repeated support, 4 ambiguous nonplanar neighborhood.
-    reason = np.ones(len(xyz), dtype=np.uint8)
+    ids = np.arange(len(xyz), dtype=np.int64) if query_ids is None else np.asarray(query_ids)
+    if ids.ndim != 1 or ids.dtype.kind not in 'iu' or np.any(ids < 0) or np.any(ids >= len(xyz)):
+        raise ValueError('Normal queries require valid original row IDs')
+    normals = np.zeros((len(ids), 3), dtype=np.float32)
+    # 0 valid, 1 nonfinite query, 2 insufficient unique support, 3 collinear, 4 ambiguous plane.
+    reason = np.ones(len(ids), dtype=np.uint8)
     source = xyz[finite]
-    ids = np.flatnonzero(finite)
-    if len(source):
+    valid_queries = np.flatnonzero(finite[ids])
+    if len(source) and len(valid_queries):
         tree = cKDTree(source)
-        for start in range(0, len(source), settings.chunk_points):
-            distance, neighbors = tree.query(source[start:start+settings.chunk_points],
-                k=settings.max_neighbors, distance_upper_bound=settings.radius_m, workers=1)
-            for row, (d, ix) in enumerate(zip(distance, neighbors)):
-                target_id = ids[start + row]
+        for start in range(0, len(valid_queries), settings.chunk_points):
+            positions = valid_queries[start:start + settings.chunk_points]
+            distance, neighbors = tree.query(xyz[ids[positions]], k=settings.max_neighbors,
+                                             distance_upper_bound=settings.radius_m, workers=1)
+            for position, d, ix in zip(positions, distance, neighbors):
                 support = np.unique(source[ix[np.isfinite(d)]], axis=0)
-                reason[target_id] = 2
+                reason[position] = 2
                 if len(support) < settings.min_neighbors:
                     continue
                 centered = support - support.mean(0)
                 values, vectors = np.linalg.eigh(centered.T @ centered / len(support))
-                reason[target_id] = 3
+                reason[position] = 3
                 if values[1] <= settings.min_second_eigenvalue:
                     continue
-                reason[target_id] = 4
+                reason[position] = 4
                 if max(0., values[0]) / values[1] > settings.max_smallest_to_second:
                     continue
                 normal = vectors[:, 0]
-                # Canonical sign solely for byte stability; supervision is unoriented.
                 normal *= 1 if normal[np.argmax(np.abs(normal))] >= 0 else -1
-                normals[target_id] = normal
-                reason[target_id] = 0
+                normals[position] = normal
+                reason[position] = 0
     return normals, reason == 0, reason
 
 

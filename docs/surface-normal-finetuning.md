@@ -30,27 +30,42 @@ For each paired training seed, match the semantic head initialization, room and 
 
 ## Implementation status
 
-The shared encoder, room manifests, and baseline fine-tuning on `main` already exist. The training-only entry point is `python -m ditr_dgcnn.surface_normal_finetuning`. It verifies the pinned release, prepares only the 51 labeled rooms, and runs both supervised arms from identical semantic weights. It has no validation loader and saves a fixed-last checkpoint for each arm, verifies strict semantic-only reload, and records point-ID and checkpoint digests. The PCA estimator and sign-invariant reduction are reused from the earlier study. The bounded CPU fixture passed. Final run settings, complete training preparation, and the separate held-out scoring step remain to be verified. No course-comparison results are available. [PCA estimator](../src/ditr_dgcnn/geometry.py) · [Loss](../src/ditr_dgcnn/objectives.py) · [Paired fine-tuning runner](../src/ditr_dgcnn/surface_normal_finetuning.py)
+Continuous, unoriented PCA normals are the approved auxiliary target for the primary pair. Both arms train on XYZRGB, update the shared-initialized encoder, and report semantic predictions after dropping the auxiliary head. Curvature remains a possible later study.
 
-### Training-side checks and operator inputs
+The preparation command verified all 51 room arrays against the release. A fixed, training-only check found reliable normals for 6,370 of 6,528 queried points (97.58%). The CUDA smoke used two optimizer updates per arm and matched the starting semantic logits. Synthetic CPU tests cover stop/resume parity, strict semantic reload, and exactly-once full-room coverage. These checks establish readiness for protocol review. The full paired training and final scores are pending.
 
-Use the project's prepared Python runtime. `release` verifies the clone's pinned ZIP without contacting a server. `check-room` verifies one released labeled room in temporary storage. `smoke` makes two synthetic rooms and performs one update per arm with the actual released encoder. Its settings and receipts are for the fixture.
+[Paired trainer](../src/ditr_dgcnn/surface_normal_finetuning.py) | [PCA estimator](../src/ditr_dgcnn/geometry.py) | [Holdout scorer](../src/ditr_dgcnn/score_paired_finetuning.py)
 
-```bash
-python -m ditr_dgcnn.surface_normal_finetuning release
-python -m ditr_dgcnn.surface_normal_finetuning smoke --device cpu --output "$FRESH_FIXTURE_OUTPUT"
-```
+### Training-side gates
 
-For the eventual training run, the settings object must supply every field used by the runner. The `settings` object in a smoke receipt shows the format. Choose real values independently on the training side. The runner requires the reviewed settings SHA-256 for geometry, preflight and training.
+Use the prepared Python environment. The commands below use `python -m ditr_dgcnn.surface_normal_finetuning` unless noted.
 
-| Settings | Meaning |
+| Phase | Input, output and checks |
 | --- | --- |
-| `seed`, `epochs`, `checkpoint_rule` | Paired training seed, number of epochs, and `fixed_last` for a fixed endpoint. Epoch 70 is still a recommendation. |
-| `samples_per_room`, `batch_size`, `points_per_block`, `block_size_m`, `voxel_size_m` | Matched sampling and update budget. Room labels and normal axes follow original point IDs. Sampling translates XYZ without rotating it. |
-| `learning_rate`, `min_learning_rate`, `weight_decay`, `dropout` | Matched AdamW, cosine learning-rate schedule and semantic dropout. |
-| `normal_loss_weight`, `normal_head_widths`, `normal_settings` | Explicit auxiliary weight, list of hidden widths (empty selects a linear head), and complete PCA settings. |
+| `release` | Verify the pinned ZIP, encoder, 51 labeled training IDs, and the 68 held-out IDs from metadata. |
+| `prepare --raw-root ... --output ...` | Prepare and verify source arrays for the 51 labeled training rooms. |
+| `python -m ditr_dgcnn.audit_normal_neighborhoods --prepared ... --output ...` | Query 128 fixed original rows per labeled room using the existing PCA defaults. Writes aggregate and per-class coverage. |
+| `geometry --prepared ... --settings ... --approved-settings-sha256 ... --output ...` | Build normal targets from training-room XYZ with independently approved settings. |
+| `preflight --prepared ... --geometry ... --settings ... --approved-settings-sha256 ...` | Verify source arrays, geometry hashes and encoder compatibility. |
+| `train --prepared ... --geometry ... --settings ... --approved-settings-sha256 ... --device cuda --output ... --execute` | Run the paired fine-tuning arms with a fixed schedule and a fresh output directory. |
 
-`prepare` writes release-verified arrays for the 51 labeled rooms. `geometry` uses only those arrays and the reviewed PCA settings. `preflight` verifies all source and normal arrays plus encoder compatibility. The `train` command requires `--execute`. Its completion receipt ties the two last checkpoints to the release, settings, actual training membership and sampled point IDs. Score Area 5 separately after both identities are fixed.
+The run stores digest-checked alternating snapshots at epoch boundaries and every 100 updates by default. It records model, optimizer, scheduler, RNG, partial epoch statistics and next sampler position. Use `--stop-after-updates` for a graceful pause and pass `--resume` with the same command, paths and settings to continue. Resume checks the device, code, data, cache and run identity. The pair's completion receipt names both strictly verified fixed-last checkpoints. A sudden interruption can replay the updates since the last committed snapshot. The CUDA path uses deterministic Torch operations with a cross-entropy value and gradient checked against the standard formulation.
+
+### Final held-out scoring
+
+After independently approving the completed `receipt.json` SHA-256, the scorer can be invoked as `python -m ditr_dgcnn.score_paired_finetuning`. It requires `--paired-receipt`, `--approved-receipt-sha256`, `--prepared-area5`, `--device`, `--output`, and `--confirm-area5`. The input is a separately prepared Area 5 tree with room array identities matching the release. The scorer verifies the two arms and checkpoint bytes before reading rooms. It uses the shared XY fragmentation and coverage checks. Each fragment uses its XY center, the room's minimum Z, and RGB divided by 255. Short fragments are padded to support the 20-neighbor graph and trimmed to their original rows. Both arms score each original point once. The result includes the confusion matrix, 13-class mIoU, per-class IoU and the paired difference in percentage points.
+
+### Tracking
+
+The training runner writes local scalar `epochs.jsonl` logs. `python -m ditr_dgcnn.log_paired_finetuning --run ... --output ... --mode offline` exports those scalars to local W&B files for the `idl-team48/mso-final` Forge destination. The online path requires separate infrastructure approval, the confirmed HTTPS SDK origin and entity, authentication, and an existing accessible project. It takes a completed training receipt and publishes only allowlisted scalars and stable run metadata. Live SDK access remains unverified.
+
+### Decisions before the final run
+
+Choose and record the exact epoch count, sample and batch budget, normal loss weight, normal head widths, and all PCA settings in the reviewed settings JSON, then supply its independently approved SHA-256. Epoch 70 remains the team recommendation. The bounded checks and previews use provisional values. After the settings and target cache pass preflight, run both full arms on the approved EC2 environment. Use paired seed 0 first, with further paired seeds if timing allows. Keep the 68 Area 5 rooms out of all selections.
+
+### Release lineage and earlier validation
+
+The release receipt's distillation, dataset and runtime file hashes match the pinned code at `ebd052b`. Distillation reads only the 199 aligned training rooms and has `evaluate=False`; the encoder is saved after each epoch. The released weights record epoch 100. The split's `val` and `test` both list the same 68 Area 5 rooms, reflecting the earlier team workflow. The bundle contains the checkpoint, pipeline settings, and two split manifests. It contains no run log or decision record that could establish whether external Area 5 observations influenced run or release choices. The October 41-room fine-tuning pilot and 42-room validation fold give historical context for the separate 51/68 study.
 
 ### Tensor dimensions for the figure
 
