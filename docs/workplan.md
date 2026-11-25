@@ -1,11 +1,15 @@
 # Pixels to Points workplan
 
-## Agreed project direction
+## Current individual course experiment
+
+Meltem's final experiment compares segmentation-only fine-tuning with fine-tuning that also predicts PCA normals, starting both arms from the shared DINO-distilled DGCNN. The internal completion deadline is December 2, 2026. See the [current experiment specification](course-experiment.md) for the paired design, Area 5 holdout, implementation status, and remaining decisions.
+
+## Midterm project direction
 
 - The midterm submission covers the shared baseline: **DGCNN with DINOv2 feature distillation, followed by supervised fine-tuning and evaluation**.
 - Improvements are not required for the midterm. A scratch-only DGCNN does not replace the agreed distilled baseline.
 - Individual research questions will be defined after the midterm, informed by the baseline and its observed limitations.
-- This plan lists course deadlines only. Internal checkpoints and internal draft deadlines have been removed.
+- The deadline table records course submissions and activities.
 
 See the [midterm overview](midterm_overview.md) for the baseline architecture, losses, data protocol, and reproduction records.
 

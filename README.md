@@ -2,7 +2,13 @@
 
 Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentation. The pipeline uses the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed dense targets and Meltem's preserved model. Student training and inference use XYZRGB only.
 
-## Final geometry study
+## Current course experiment
+
+The approved comparison tests whether predicting surface normals during supervised fine-tuning improves segmentation. Both arms update the same released DINOv2-S-distilled DGCNN with XYZRGB and the same 51 labeled rooms. The second arm adds a masked PCA-normal loss during training. All 68 Area 5 rooms are reserved for final evaluation. The supervised auxiliary path and results are pending. [Current experiment specification](docs/course-experiment.md)
+
+## Historical four-arm pretraining study
+
+The commands in this section and the distillation workflow below document the earlier plan. Its joint DINO and normal pretraining, optional PTv3 comparison and Area 5 checkpoint selection were superseded for the current course experiment.
 
 `configs/final/study.json` declares scratch, DINO-only, geometry-only and joint DGCNN conditions with fixed 25%/100% labeled subsets. The Area-5 profile uses the same benchmark membership for validation-based checkpoint selection and subsequent evaluation. Student inputs are XYZRGB, with normals used as auxiliary targets.
 
@@ -12,7 +18,9 @@ Preview the eleven seed 0, labels25 phase commands from a clean checkout. The pr
 PYTHONPATH="$PWD/src" python3 -m ditr_dgcnn.comparison --dry-run
 ```
 
-## 1. Install the data
+## Historical distillation workflow
+
+### 1. Install the data
 
 Download raw **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https://cvg-data.inf.ethz.ch/s3dis/) and all **Stanford2D3DS no_xyz areas** from [Redivis](https://sdss.redivis.com/datasets/f304-a3vhsvcaf): `area_1`, `area_2`, `area_3`, `area_4`, `area_5a`, `area_5b`, `area_6`. Use original S3DIS coordinates; the separate `Aligned_Version` does not match this raw-coordinate camera pipeline. The no_xyz archives supply RGB, depth and poses; XYZRGB points come from S3DIS. Dataset access may require sign-in.
 
@@ -27,7 +35,7 @@ Download raw **`Stanford3dDataset_v1.2.zip`** from the [S3DIS ETH mirror](https:
 
 [Extraction and existing-path instructions](docs/cached_dgcnn_baseline.md#full-s3dis-protocol) are in the runbook. Fresh setup needs Linux, Python 3.11, Git, a C++ compiler, an NVIDIA GPU/driver and CUDA 12.4 `nvcc`. Prepared interpreters can be reused without a compiler.
 
-## 2. Edit the config and run
+### 2. Edit the config and run
 
 ```bash
 cp configs/cached_dgcnn/full_s3dis.env.example pipeline.env
