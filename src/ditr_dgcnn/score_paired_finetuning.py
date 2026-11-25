@@ -85,7 +85,7 @@ def room_sample(room, room_id, settings):
 
 
 def score_rooms(models, rooms, settings):
-    matrix = {arm: np.zeros((13, 13), dtype=np.int64) for arm in ARMS}
+    matrix = {arm: np.zeros((13, 13), dtype=np.int64) for arm in models}
     coverage = []
     for room_id, room in rooms:
         if any(row['room_id'] == room_id for row in coverage):
@@ -97,7 +97,7 @@ def score_rooms(models, rooms, settings):
             matrix[arm] += confusion_matrix(sample['segment'], prediction)
     expected = sum(row['original_points'] for row in coverage)
     if not expected or any(int(table.sum()) != expected for table in matrix.values()):
-        raise ValueError('Both arms must score every original point exactly once')
+        raise ValueError('Every arm must score each original point exactly once')
     result = {arm: metrics(table) for arm, table in matrix.items()}
     return dict(rooms=coverage, arms=result,
                 delta_miou_pp=100 * (result['normals']['miou_13'] - result['baseline']['miou_13']))
@@ -113,6 +113,9 @@ def main(argv=None):
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--confirm-area5', required=True, action='store_true')
     args = parser.parse_args(argv)
+    pair_directory = args.paired_receipt.resolve().parent
+    if pair_directory.name == 'paired' and (pair_directory.parent / 'queue-identity.json').exists():
+        raise ValueError('Use the queue scorer to verify all three fixed checkpoints before scoring')
     release = load_release(args.bundle)
     models, settings, receipt = sealed_models(args.paired_receipt, args.approved_receipt_sha256, release, args.device)
     if args.output.exists():

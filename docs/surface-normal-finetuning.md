@@ -26,13 +26,13 @@ For each paired training seed, match the semantic head initialization, room and 
 
 - All 68 Area 5 rooms are held out from training, development decisions, and checkpoint choice. The release lists Area 5 in both `val` and `test` for the team's earlier workflows. This experiment uses those rooms only for final evaluation after the protocol and checkpoint identities are fixed. Do not use the old launchers' Area 5 validation or best-checkpoint selection for this pair.
 - Pool the point-level confusion matrix across the 68 rooms, count every original point once, and compute mIoU across the 13 semantic classes and per-class IoU. Report the within-seed mIoU difference in percentage points (normals minus baseline), the individual scores, and room/point coverage. These results will describe this split and label budget.
-- The team's recommendation is to compare the epoch-70 last checkpoints. The final fixed checkpoint rule, update and sampling budget, normal loss weight, and exact normal-head settings are still to be recorded before Area 5 is scored. Use training-side smoke checks to set them. Start with paired seed 0 and add matched seeds if timing permits. Report which pairs finished by the deadline.
+- The approved rule compares the epoch-70 last checkpoints. Start with paired seed 0 and add matched seeds if timing permits. Report which pairs finished by the deadline.
 
 ## Implementation status
 
 Continuous, unoriented PCA normals are the approved auxiliary target for the primary pair. Both arms train on XYZRGB, update the shared-initialized encoder, and report semantic predictions after dropping the auxiliary head. Curvature remains a possible later study.
 
-The preparation command verified all 51 room arrays against the release. A fixed, training-only check found reliable normals for 6,370 of 6,528 queried points (97.58%). The CUDA smoke used two optimizer updates per arm and matched the starting semantic logits. Synthetic CPU tests cover stop/resume parity, strict semantic reload, and exactly-once full-room coverage. These checks establish readiness for protocol review. The full paired training and final scores are pending.
+The preparation command verified all 51 room arrays against the release. A fixed, training-only check found reliable normals for 6,370 of 6,528 queried points (97.58%). The CUDA smoke used two optimizer updates per arm and matched the starting semantic logits. Synthetic CPU tests cover stop/resume parity, strict semantic reload, and exactly-once full-room coverage. These checks establish readiness for protocol review. The complete 51-room normal cache and Station 5 CPU preflight verified 47,220,248 valid targets out of 48,458,633 original points. All full training and final scores are pending.
 
 [Paired trainer](../src/ditr_dgcnn/surface_normal_finetuning.py) | [PCA estimator](../src/ditr_dgcnn/geometry.py) | [Holdout scorer](../src/ditr_dgcnn/score_paired_finetuning.py)
 
@@ -53,15 +53,46 @@ The run stores digest-checked alternating snapshots at epoch boundaries and ever
 
 ### Final held-out scoring
 
-After independently approving the completed `receipt.json` SHA-256, the scorer can be invoked as `python -m ditr_dgcnn.score_paired_finetuning`. It requires `--paired-receipt`, `--approved-receipt-sha256`, `--prepared-area5`, `--device`, `--output`, and `--confirm-area5`. The input is a separately prepared Area 5 tree with room array identities matching the release. The scorer verifies the two arms and checkpoint bytes before reading rooms. It uses the shared XY fragmentation and coverage checks. Each fragment uses its XY center, the room's minimum Z, and RGB divided by 255. Short fragments are padded to support the 20-neighbor graph and trimmed to their original rows. Both arms score each original point once. The result includes the confusion matrix, 13-class mIoU, per-class IoU and the paired difference in percentage points.
+For the primary pair alone, after independently approving the completed `receipt.json` SHA-256, the scorer can be invoked as `python -m ditr_dgcnn.score_paired_finetuning`. It requires `--paired-receipt`, `--approved-receipt-sha256`, `--prepared-area5`, `--device`, `--output`, and `--confirm-area5`. The input is a separately prepared Area 5 tree with room array identities matching the release. The scorer verifies the two arms and checkpoint bytes before reading rooms. It uses the shared XY fragmentation and coverage checks. Each fragment uses its XY center, the room's minimum Z, and RGB divided by 255. Short fragments are padded to support the 20-neighbor graph and trimmed to their original rows. Both arms score each original point once. The result includes the confusion matrix, 13-class mIoU, per-class IoU and the paired difference in percentage points.
 
 ### Tracking
 
 The training runner writes local scalar `epochs.jsonl` logs. `python -m ditr_dgcnn.log_paired_finetuning --run ... --output ... --mode offline` exports those scalars to local W&B files for the `idl-team48/mso-final` Forge destination. The online path requires separate infrastructure approval, the confirmed HTTPS SDK origin and entity, authentication, and an existing accessible project. It takes a completed training receipt and publishes only allowlisted scalars and stable run metadata. Live SDK access remains unverified.
 
-### Decisions before the final run
+### Sequential training and the scratch comparator
 
-Choose and record the exact epoch count, sample and batch budget, normal loss weight, normal head widths, and all PCA settings in the reviewed settings JSON, then supply its independently approved SHA-256. Epoch 70 remains the team recommendation. The bounded checks and previews use provisional values. After the settings and target cache pass preflight, run both full arms on the approved EC2 environment. Use paired seed 0 first, with further paired seeds if timing allows. Keep the 68 Area 5 rooms out of all selections.
+The locked seed-0 settings use 70 epochs, 20 blocks per labeled room per epoch, batch size 8, 1,024 points per block, and auxiliary weight 0.2. This is 1,020 blocks and 128 updates per epoch, or 8,960 updates per arm. Review the settings file and its SHA-256 during preflight. [Locked settings](../configs/final/surface_normal_finetuning.json)
+
+The EC2 checkout needs the pinned release object from `origin/main` in addition to `mso/final`. Fetch `main` if the clone only contains the experiment branch. The training entry points also accept a byte-identical local release ZIP through `--bundle` before the subcommand.
+
+The execution order is distilled baseline, distilled with normals, then scratch semantic-only, on one GPU. The scratch model starts with a randomly initialized encoder and the same seeded fresh semantic head as the primary pair. All three runs use the same room order, original point IDs, and per-epoch update budget. Scratch versus distilled baseline estimates the effect of the encoder initialization at a fixed training budget. The primary contrast remains distilled with normals versus distilled baseline.
+
+```bash
+# Run the bounded synthetic fixture first. Use cuda to check the EC2 device.
+python -m ditr_dgcnn.finetuning_queue smoke --device cpu --output "$FRESH_FIXTURE_OUTPUT"
+
+# After the full training-data preflight has passed on the run host.
+python -m ditr_dgcnn.finetuning_queue train \
+  --prepared "$TRAIN_ROOMS" --geometry "$NORMAL_CACHE" \
+  --settings configs/final/surface_normal_finetuning.json \
+  --approved-settings-sha256 "$APPROVED_SETTINGS_SHA256" \
+  --device cuda --output "$QUEUE_DIR" --execute
+```
+
+Check `queue-state.json` and the individual arm snapshots for progress. If execution stops, add `--resume` to the same command. Scratch can start only after the paired receipt and both paired checkpoints verify. The queue uses separate outputs under `paired/baseline`, `paired/normals`, and `scratch`, and retains the original paired receipt under `paired/receipt.json`. The final `queue-receipt.json` binds both receipts and all three fixed-last checkpoints.
+
+Approve the completed queue receipt's SHA-256 before final holdout scoring. The scorer verifies all three checkpoint identities before opening any room, and reports the original primary contrast alongside distilled baseline minus scratch.
+
+```bash
+python -m ditr_dgcnn.finetuning_queue score \
+  --queue "$QUEUE_DIR" --approved-receipt-sha256 "$APPROVED_QUEUE_RECEIPT_SHA256" \
+  --prepared-area5 "$SEALED_AREA5_ARRAYS" --device cuda \
+  --output "$FRESH_SCORE_PATH" --confirm-area5
+```
+
+### Historical Area 5 result
+
+An earlier cached DGCNN development run reported 44.65482% scratch and 44.23644% distilled mIoU on full-room Area 5. It used 162 training rooms, 42 separate validation rooms, and an encoder distilled on 18 Area 3 rooms. Those scores describe that development run. The release supplies the 199-room encoder and the new 51-room labeled split, with no verified segmentation result on the current fixed-checkpoint protocol. [Original run report](https://github.com/meltemsahinozkoc/pix2point/blob/61549c93147ade16d05cfe6a74d47d35dda501dc/docs/cached_dgcnn_baseline.md#recorded-results)
 
 ### Release lineage and earlier validation
 

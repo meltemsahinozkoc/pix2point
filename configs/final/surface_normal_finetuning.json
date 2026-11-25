@@ -1,0 +1,24 @@
+{
+  "seed": 0,
+  "epochs": 70,
+  "checkpoint_rule": "fixed_last",
+  "samples_per_room": 20,
+  "batch_size": 8,
+  "points_per_block": 1024,
+  "block_size_m": 1.5,
+  "voxel_size_m": 0.02,
+  "learning_rate": 0.001,
+  "min_learning_rate": 0.00001,
+  "weight_decay": 0.0001,
+  "dropout": 0.5,
+  "normal_loss_weight": 0.2,
+  "normal_head_widths": [],
+  "normal_settings": {
+    "radius_m": 0.15,
+    "max_neighbors": 32,
+    "min_neighbors": 6,
+    "min_second_eigenvalue": 1e-8,
+    "max_smallest_to_second": 0.25,
+    "chunk_points": 4096
+  }
+}
