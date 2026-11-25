@@ -2,7 +2,7 @@
 
 ## Current individual course experiment
 
-Meltem's final experiment compares segmentation-only fine-tuning with fine-tuning that also predicts PCA normals, starting both arms from the shared DINO-distilled DGCNN. The internal completion deadline is December 2, 2026. See the [current experiment specification](course-experiment.md) for the paired design, Area 5 holdout, implementation status, and remaining decisions.
+Meltem's final experiment compares segmentation-only fine-tuning with fine-tuning that also predicts PCA normals, starting both arms from the shared DINO-distilled DGCNN. The internal completion deadline is December 2, 2026. See the [current experiment specification](surface-normal-finetuning.md) for the paired design, Area 5 holdout, implementation status, and remaining decisions.
 
 ## Midterm project direction
 

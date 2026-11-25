@@ -2,9 +2,9 @@
 
 Distil frozen **DINOv2-S** features into **DGCNN** for S3DIS semantic segmentation. The pipeline uses the original [DINO in the Room](https://github.com/RWTHVision/ditr) trainer, our precomputed dense targets and Meltem's preserved model. Student training and inference use XYZRGB only.
 
-## Current course experiment
+## Surface-normal fine-tuning
 
-The approved comparison tests whether predicting surface normals during supervised fine-tuning improves segmentation. Both arms update the same released DINOv2-S-distilled DGCNN with XYZRGB and the same 51 labeled rooms. The second arm adds a masked PCA-normal loss during training. All 68 Area 5 rooms are reserved for final evaluation. The supervised auxiliary path and results are pending. [Current experiment specification](docs/course-experiment.md)
+The approved comparison tests whether predicting surface normals during supervised fine-tuning improves segmentation. Both arms update the same released DINOv2-S-distilled DGCNN with XYZRGB and the same 51 labeled rooms. The second arm adds a masked PCA-normal loss during training. All 68 Area 5 rooms are reserved for final evaluation. The training-only path has passed a bounded fixture. Run settings and results are pending. [Current experiment specification](docs/surface-normal-finetuning.md)
 
 ## Historical four-arm pretraining study
 

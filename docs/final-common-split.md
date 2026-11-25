@@ -1,6 +1,6 @@
 # Historical four-arm experiments with the common S3DIS split
 
-The [current course experiment](course-experiment.md) compares two supervised fine-tuning arms from the published shared DGCNN encoder. It reserves Area 5 for final evaluation. The four-arm pretraining commands and checkpoint selection below document the superseded November 18 design.
+The [current course experiment](surface-normal-finetuning.md) compares two supervised fine-tuning arms from the published shared DGCNN encoder. It reserves Area 5 for final evaluation. The four-arm pretraining commands and checkpoint selection below document the superseded November 18 design.
 
 The final DINO/geometry study now consumes the shared protocol from main commit `9657eefc5915352d5476cdc20ef0ca28a6652594`, including the integrated source preparation and optimized teacher-cache generation. Generate one manifest for each label budget and use the same file across all conditions and training seeds. The removed private Area-5 and Area-3-pilot manifests are no longer runtime inputs.
 

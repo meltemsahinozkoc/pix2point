@@ -1,4 +1,4 @@
-# Course experiment: surface normals during fine-tuning
+# Surface-normal supervision during fine-tuning
 
 **Decision recorded November 25, 2026.** This is the current specification for the individual Pix2Point course experiment. The internal completion deadline is **December 2, 2026**. The experiment is approved in design and has no measured results yet.
 
@@ -30,7 +30,33 @@ For each paired training seed, match the semantic head initialization, room and 
 
 ## Implementation status
 
-The released encoder, room manifests, and baseline fine-tuning on `main` already exist. This branch also has the XYZ PCA estimator, target masks, sign-invariant loss and a normal head for the earlier pretraining study. The supervised normal head and loss, released-encoder provenance in the new paired path, and held-out-only Area 5 execution still require implementation and verification. A smoke should confirm identical starting encoders and semantic heads, correctly joined normal targets, finite loss and gradients, and semantic-only inference. Software checks are distinct from experimental results. [PCA estimator](../src/ditr_dgcnn/geometry.py) · [Loss](../src/ditr_dgcnn/objectives.py) · [Model](../src/ditr_dgcnn/model.py)
+The shared encoder, room manifests, and baseline fine-tuning on `main` already exist. The training-only entry point is `python -m ditr_dgcnn.surface_normal_finetuning`. It verifies the pinned release, prepares only the 51 labeled rooms, and runs both supervised arms from identical semantic weights. It has no validation loader and saves a fixed-last checkpoint for each arm, verifies strict semantic-only reload, and records point-ID and checkpoint digests. The PCA estimator and sign-invariant reduction are reused from the earlier study. The bounded CPU fixture passed. Final run settings, complete training preparation, and the separate held-out scoring step remain to be verified. No course-comparison results are available. [PCA estimator](../src/ditr_dgcnn/geometry.py) · [Loss](../src/ditr_dgcnn/objectives.py) · [Paired fine-tuning runner](../src/ditr_dgcnn/surface_normal_finetuning.py)
+
+### Training-side checks and operator inputs
+
+Use the project's prepared Python runtime. `release` verifies the clone's pinned ZIP without contacting a server. `check-room` verifies one released labeled room in temporary storage. `smoke` makes two synthetic rooms and performs one update per arm with the actual released encoder. Its settings and receipts are for the fixture.
+
+```bash
+python -m ditr_dgcnn.surface_normal_finetuning release
+python -m ditr_dgcnn.surface_normal_finetuning smoke --device cpu --output "$FRESH_FIXTURE_OUTPUT"
+```
+
+For the eventual training run, the settings object must supply every field used by the runner. The `settings` object in a smoke receipt shows the format. Choose real values independently on the training side. The runner requires the reviewed settings SHA-256 for geometry, preflight and training.
+
+| Settings | Meaning |
+| --- | --- |
+| `seed`, `epochs`, `checkpoint_rule` | Paired training seed, number of epochs, and `fixed_last` for a fixed endpoint. Epoch 70 is still a recommendation. |
+| `samples_per_room`, `batch_size`, `points_per_block`, `block_size_m`, `voxel_size_m` | Matched sampling and update budget. Room labels and normal axes follow original point IDs. Sampling translates XYZ without rotating it. |
+| `learning_rate`, `min_learning_rate`, `weight_decay`, `dropout` | Matched AdamW, cosine learning-rate schedule and semantic dropout. |
+| `normal_loss_weight`, `normal_head_widths`, `normal_settings` | Explicit auxiliary weight, list of hidden widths (empty selects a linear head), and complete PCA settings. |
+
+`prepare` writes release-verified arrays for the 51 labeled rooms. `geometry` uses only those arrays and the reviewed PCA settings. `preflight` verifies all source and normal arrays plus encoder compatibility. The `train` command requires `--execute`. Its completion receipt ties the two last checkpoints to the release, settings, actual training membership and sampled point IDs. Score Area 5 separately after both identities are fixed.
+
+### Tensor dimensions for the figure
+
+The pinned backbone takes `[B, 6, N]` XYZRGB with `k=20`. The three EdgeConv stages each reduce to 64 channels per point. Their 192-channel concatenation is projected to 1,024 channels and globally max-pooled. The repeated global feature and local features form `[B, 1216, N]`, reduced through 512 to a `[B, 256, N]` point embedding. The semantic head returns `[B, 13, N]`. The auxiliary head returns `[B, 3, N]` during normals-arm training only. Both heads use the same per-point embedding.
+
+Keep `B` and `N` symbolic until the final sampler is reviewed. The pilot's `N=1024`, its particular batch size, 384-channel teacher projection, image-patch grid, and 42-room validation count belong to the pilot. The final two training arms use the released encoder weights and a 13-class head, with a separate three-component training target in the normals arm.
 
 This experiment uses prepared S3DIS arrays, the released split and encoder, and PCA targets derived from training-room XYZ. Fresh distillation, dense DINO cache generation, and the optional PTv3 comparison belong to the earlier four-arm study, which is superseded for this course experiment and retained as historical work. [Earlier study and runbook](final-common-split.md) · [October baseline pilot](results/2026-10-22-distill-pilot/report/metrics.md)
 
