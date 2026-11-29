@@ -2,6 +2,6 @@
 
 def register():
     """Register extension classes after the official checkout is on sys.path."""
-    from . import data, model, trainer, checkpoint, deferred_validation
+    from . import data, model, trainer, checkpoint, deferred_validation, followup
 
 __all__ = ["register"]
