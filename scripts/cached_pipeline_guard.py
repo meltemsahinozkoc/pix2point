@@ -98,6 +98,21 @@ class Pipeline:
             if not re.fullmatch(r"[0-9]+", value) or (int(value) < 1 and name not in {"SEED", "GPU_ID"}):
                 raise ValueError(f"{name} must be {'nonnegative' if name in {'SEED', 'GPU_ID'} else 'positive'} integer")
             self.settings[name] = int(value)
+        # Explicit opt-in only: existing FP32 receipts and resumed runs retain
+        # their exact settings identity. New AMP runs record their precision.
+        if "ENABLE_AMP" in self.env:
+            if self.env["ENABLE_AMP"] not in {"0", "1"}:
+                raise ValueError("ENABLE_AMP must be 0 or 1")
+            self.settings["ENABLE_AMP"] = self.env["ENABLE_AMP"] == "1"
+        if "POST_TRAIN_VAL_INTERVAL" in self.env:
+            value = self.env['POST_TRAIN_VAL_INTERVAL']
+            if not re.fullmatch(r'[0-9]+', value) or not 1 <= int(value) <= self.settings['SUPERVISED_EPOCHS']:
+                raise ValueError('POST_TRAIN_VAL_INTERVAL must be between 1 and SUPERVISED_EPOCHS')
+            self.settings['POST_TRAIN_VAL_INTERVAL'] = int(value)
+        # Follow-up objective identity (PA_*) is recorded in every receipt.
+        for name in sorted(self.env):
+            if name.startswith("PA_"):
+                self.settings[name] = self.env[name]
         if self.settings["NPOINTS"] < 20:
             raise ValueError("NPOINTS must be >= 20 for the pinned DGCNN k=20")
         if self.settings["SAMPLES_PER_EPOCH"] < self.settings["BATCH_SIZE"]:
@@ -131,8 +146,8 @@ class Pipeline:
             for stage in ("evaluate-finetune", "evaluate-scratch"):
                 self.outputs[stage] = self.paths["RUN_ROOT"] / f"{stage}-test"
         for name, default in dict(DISTILLED_ENCODER=self.outputs["distill"] / "model/encoder_last.pth",
-                                  FINETUNE_CHECKPOINT=self.outputs["finetune"] / "model/model_best.pth",
-                                  SCRATCH_CHECKPOINT=self.outputs["scratch"] / "model/model_best.pth").items():
+                                 FINETUNE_CHECKPOINT=self.outputs["finetune"] / "model/model_last.pth",
+                                 SCRATCH_CHECKPOINT=self.outputs["scratch"] / "model/model_last.pth").items():
             self.paths[name] = absolute(self.env.get(name, default), name)
         self.python = {name: self.env.get(name, str(self.work / f"envs/{folder}/bin/python"))
                        for name, folder in (("PREP_PYTHON", "preprocess"), ("TRAIN_PYTHON", "train"))}
@@ -459,7 +474,7 @@ class Pipeline:
                                       ("FINETUNE_CHECKPOINT", "finetune", {"evaluate-finetune"}),
                                       ("SCRATCH_CHECKPOINT", "scratch", {"evaluate-scratch"})]:
             if selected_stages & stages and not (key == "DISTILLED_ENCODER" and self.args.resume):
-                produced = self.outputs[producer] / ("model/encoder_last.pth" if producer == "distill" else "model/model_best.pth")
+                produced = self.outputs[producer] / ("model/encoder_last.pth" if producer == "distill" else "model/model_last.pth")
                 if producer not in selected_stages or p[key] != produced:
                     self.required_file(p[key], key)
         if self.full_protocol and "finetune" in selected_stages and "distill" not in selected_stages and not self.args.resume:
@@ -771,6 +786,8 @@ class Pipeline:
                    f"batch_size={s['BATCH_SIZE']}", f"batch_size_val={s['VAL_BATCH_SIZE']}", f"num_worker={s['NUM_WORKERS']}",
                    f"data.train.npoints={s['NPOINTS']}", f"data.train.samples_per_epoch={s['SAMPLES_PER_EPOCH']}",
                    f"data.train.seed={s['SEED']}"]
+        if "ENABLE_AMP" in s:
+            options.append(f"enable_amp={s['ENABLE_AMP']}")
         if stage != "distill":
             options += [f"data.val.npoints={s['NPOINTS']}", f"data.val.samples_per_epoch={s['VAL_SAMPLES']}",
                         f"data.val.seed={s['SEED']}", f"data.test.seed={s['SEED']}", f"data.test.max_points={s['EVAL_MAX_POINTS']}"]

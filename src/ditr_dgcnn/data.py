@@ -17,7 +17,9 @@ from .protocol import teacher_policy
 from .splits import validate_split
 from pointcept.datasets.builder import DATASETS
 
-from ._vendor.data.s3dis import CLASSES, Room, make_sample
+from ._vendor.data.s3dis import CLASSES, Room
+from .sampling import make_sample
+from .local_storage import verified_root
 
 _ARRAYS = ("xyz.npy", "rgb.npy", "labels.npy", "instance.npy")
 
@@ -163,6 +165,7 @@ class _RoomDataset(Dataset):
         if room_id in self._loaded:
             return self._loaded[room_id]
         path = self._room_path(room_id)
+        array_path = verified_root(path)
         metadata_bytes = (path / "metadata.json").read_bytes()
         metadata = json.loads(metadata_bytes)
         n = metadata.get("num_points")
@@ -185,7 +188,7 @@ class _RoomDataset(Dataset):
             root = self.teacher_roots[room_id]
             if not _verified_teacher(root, room_id, self._teacher_records.get(room_id)):
                 raise ValueError(f"Teacher cache is no longer verified: {room_id}")
-            teacher = AlignedTeacherCache(root, room_cache=path)
+            teacher = AlignedTeacherCache(root, room_cache=array_path)
             if (self._sealed_protocol is not None
                     and teacher_policy(teacher.metadata) != self._sealed_protocol["teacher_policy"]):
                 raise ValueError(f"Teacher policy differs from the sealed protocol: {room_id}")
@@ -195,9 +198,9 @@ class _RoomDataset(Dataset):
             self._teachers[room_id] = teacher
         else:
             for filename in _ARRAYS:
-                if sha256(path / filename) != expected[filename]:
+                if sha256(array_path / filename) != expected[filename]:
                     raise ValueError(f"Source {filename} SHA256 mismatch for {room_id}")
-        arrays = {filename[:-4]: np.load(path / filename, mmap_mode="r", allow_pickle=False)
+        arrays = {filename[:-4]: np.load(array_path / filename, mmap_mode="r", allow_pickle=False)
                   for filename in _ARRAYS}
         for name, shape in (("xyz", (n, 3)), ("rgb", (n, 3)), ("labels", (n,)), ("instance", (n,))):
             if arrays[name].shape != shape:

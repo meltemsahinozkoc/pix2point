@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import numpy as np
+from .local_storage import verified_root
 
 _SOURCE_FILES = {"xyz.npy", "rgb.npy", "labels.npy", "instance.npy"}
 
@@ -34,6 +35,7 @@ class AlignedTeacherCache:
     """
     def __init__(self, root, room_cache=None):
         self.root = Path(root)
+        self.array_root = verified_root(self.root)
         self.metadata = json.loads((self.root / "metadata.json").read_text())
         meta = self.metadata
         if not isinstance(meta, dict) or type(meta.get("schema_version")) is not int or meta["schema_version"] != 1:
@@ -63,7 +65,7 @@ class AlignedTeacherCache:
             "point_ids": ((n,), np.dtype("int32")),
         }
         for name, (shape, dtype) in layout.items():
-            array = np.load(self.root / (name + ".npy"), mmap_mode="r", allow_pickle=False)
+            array = np.load(self.array_root / (name + ".npy"), mmap_mode="r", allow_pickle=False)
             if array.shape != shape or array.dtype != dtype:
                 raise ValueError(f"{name}.npy expected shape {shape}, dtype {dtype}; got {array.shape}, {array.dtype}")
             setattr(self, name, array)
@@ -125,7 +127,7 @@ class AlignedTeacherCache:
         if not isinstance(digests, dict) or set(digests) != expected_names:
             raise ValueError("artifact_sha256 must contain the four dense cache arrays")
         for name, expected in digests.items():
-            if not _hash_is_valid(expected) or sha256(self.root / name) != expected.lower():
+            if not _hash_is_valid(expected) or sha256(self.array_root / name) != expected.lower():
                 raise ValueError(f"Cache artifact {name} SHA256 mismatch")
         max_norm_error = 0.0
         for start in range(0, self.num_points, 8192):

@@ -286,6 +286,39 @@ def test_train_order_environment_and_shared_supervised_overrides(h):
     assert not h.rows("uv") and not h.rows("prep")
 
 
+def test_amp_is_explicit_and_recorded_without_changing_fp32_defaults(h):
+    result=h.run('scratch',ENABLE_AMP='1')
+    assert result.returncode==0,result.stderr+result.stdout
+    assert options(h.rows('runtime')[0])['enable_amp']=='True'
+    receipt=json.loads((h.run_root/'scratch/pipeline-settings.json').read_text())
+    assert receipt['settings']['ENABLE_AMP'] is True
+    # An AMP checkpoint cannot silently resume as an FP32 experiment.
+    result=h.run('scratch','--resume',ENABLE_AMP='0')
+    assert result.returncode!=0
+
+
+def test_bad_amp_flag_fails_before_training(h):
+    result=h.run('scratch',ENABLE_AMP='sometimes')
+    assert result.returncode!=0 and not h.rows('runtime')
+
+
+def test_deferred_validation_records_policy_and_keeps_training_schedule(h):
+    result=h.run('scratch',POST_TRAIN_VAL_INTERVAL='1')
+    assert result.returncode==0,result.stderr+result.stdout
+    settings=options(h.rows('runtime')[0])
+    assert settings['epoch']==settings['eval_epoch']=='2'
+    receipt=json.loads((h.run_root/'scratch/pipeline-settings.json').read_text())
+    assert receipt['settings']['POST_TRAIN_VAL_INTERVAL']==1
+    result=h.run('scratch','--resume',POST_TRAIN_VAL_INTERVAL='2')
+    assert result.returncode!=0
+
+
+@pytest.mark.parametrize('interval',['0','3','-1','ten'])
+def test_bad_deferred_interval_fails_before_training(h,interval):
+    result=h.run('scratch',POST_TRAIN_VAL_INTERVAL=interval)
+    assert result.returncode!=0 and not h.rows('runtime')
+
+
 @pytest.mark.parametrize("stage", ["scratch", "finetune"])
 def test_supervised_stages_need_no_teacher_prep_or_compiler(h, stage):
     h.index.unlink()

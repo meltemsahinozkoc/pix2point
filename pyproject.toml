@@ -15,7 +15,7 @@ preprocess = ["Pillow>=9", "torchvision==0.19.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["ditr_dgcnn*", "aligned_data*"]
+include = ["ditr_dgcnn*", "aligned_data*", "patch_alignment*"]
 namespaces = true
 
 [tool.setuptools.package-data]
