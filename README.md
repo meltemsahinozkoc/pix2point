@@ -65,3 +65,44 @@ Shared targets use frozen **DINOv2-S**, 518×518 images, **0.2 m** depth toleran
 The original `pipeline.env.example` keeps the Area 3 configuration; use one epoch per stage for a short smoke test.
 
 See the [runbook](docs/cached_dgcnn_baseline.md#full-s3dis-protocol) for individual commands, six-fold aggregation, legacy Area 3/custom presets and recorded results. Data, weights and outputs stay outside Git. Earlier team work is in the [midterm overview](docs/midterm_overview.md) and [workplan](docs/workplan.md).
+
+## Area 5 results and follow-up objectives
+
+All rows hold out Area 5, use seed 0 and subset seed 0, distil for 47 epochs, fine-tune for 70 epochs and report the **last** model on all 78,649,818 Area 5 points. All rows use the same labeled rooms, and every distilled row sees the same training blocks in the same order. Per-class IoU for every row is in [`results/area5_seed0/final_metrics.csv`](results/area5_seed0/final_metrics.csv).
+
+| Method | 25% labels mIoU / mAcc / OA | 100% labels mIoU / mAcc / OA |
+|---|---|---|
+| Scratch | 38.47 / 46.17 / 76.44 | 44.40 / 51.30 / 80.91 |
+| Basic DINOv2 distillation | 42.35 / 50.51 / 79.03 | 46.22 / 53.06 / 81.77 |
+| Random view | 42.13 / 49.75 / 78.81 | 45.82 / 52.55 / 81.69 |
+| Consistency | 42.13 / 50.27 / 79.35 | 46.55 / 53.68 / 81.70 |
+| Bilinear | 41.93 / 49.61 / 79.11 | 45.89 / 52.40 / 81.63 |
+| Patch reliability | 41.73 / 50.01 / 78.40 | 45.45 / 52.18 / 81.13 |
+| Joint | **43.79** / **51.70** / 79.73 | 46.28 / 53.15 / 81.52 |
+| RGB-D guided (follow-up) | 43.15 / 50.76 / 79.44 | 45.95 / 53.26 / 81.56 |
+| Relation (follow-up) | 43.14 / 51.64 / **79.76** | **47.34** / **54.10** / **81.98** |
+| Region (follow-up) | 41.32 / 49.20 / 78.45 | 46.34 / 53.08 / 81.29 |
+
+Each number comes from a single seed. Saved checkpoints of one run move by up to 8.2 validation mIoU between consecutive checkpoints, so differences of about one point should be read as indicative.
+
+The three follow-ups change only the distillation stage; fine-tuning and evaluation are unchanged. Settings follow the official code where it exists; the remaining choices are ours and are marked as such.
+
+| Follow-up | Objective | Settings |
+|---|---|---|
+| RGB-D guided | Joint bilateral reweighting of the four bilinear patch weights by colour and depth similarity, `w_k ∝ b_k · exp(-‖I(u)-Ī_k‖²/2σc²) · exp(-(z-D̄_k)²/2σd²)` | σc = 0.1 (ours), σd = 0.2 m (ours, equal to the visibility tolerance); falls back to bilinear weights when the guided sum vanishes |
+| Relation | Pair-wise term of Structured KD: squared difference of student and teacher cosine similarity over all valid point pairs in a block | Fully connected, weight 1:1 with the point cosine loss (Structured KD); one point per node (ours) |
+| Region | SLidR superpixel-to-point InfoNCE between mean DINOv2 features of a SLIC superpixel and mean student outputs of its points | SLIC n = 150, compactness 6, σ = 3, τ = 0.07, region loss only (SLidR); one view per block, chosen by overlap (ours) |
+
+| Location | Purpose |
+|---|---|
+| `src/patch_alignment/followup_targets.py`, `followup_regions.py` | RGB-D guided teacher targets and SLIC region caches |
+| `scripts/followup_prepare.py` | Builds both follow-up caches |
+| `src/ditr_dgcnn/followup.py`, `configs/cached_dgcnn/distill.py` | Relation and region losses inside distillation |
+| `configs_exp/kt2_followup20261119b/` | Run configs used for the table (`kt2_followup20261119/` is an abandoned first attempt) |
+| `scripts/kt2_followup_queue.py`, `scripts/main1_followup_queue.py`, `scripts/followup_ft100_all.sh` | Launchers used on the KT servers |
+| `scripts/block_cache.py`, `src/ditr_dgcnn/block_cache.py` | Optional exact-replay block cache (`PIX2POINT_BLOCK_CACHE=dir:dir:dir`); unseen blocks fall back to normal sampling and 0.1% of cached blocks are re-checked |
+| `configs_exp/kt_full_fresh20261108/`, `scripts/kt_*` | Configs and launchers for the Basic, Scratch and target-policy rows |
+
+### Direct versus bilinear patch assignment
+
+DITR (Sec. 3.1) assigns each point the feature of the patch it falls in ("direct") rather than interpolating between patches. `scripts/diag_patch_assignment.py` compares the two on Area 5 without training: a nearest-class-mean probe on the frozen DINOv2-S features. Bilinear is at least as good as direct in mIoU in all 21 strata. With one random view per point, mIoU rises from 38.6 (direct) to 40.6 (bilinear); with all views averaged, from 46.0 to 46.3. The full stratified report is [`results/area5_seed0/diag_patch_assignment_report.json`](results/area5_seed0/diag_patch_assignment_report.json).
