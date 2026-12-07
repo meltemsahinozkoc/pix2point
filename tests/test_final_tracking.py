@@ -11,10 +11,13 @@ from ditr_dgcnn.tracking import phase_identity, tracked_phase, confirm_finished,
 
 def verify_spool(directory, cfg):
     from wandb.proto.wandb_internal_pb2 import Record
+    from wandb.sdk import teardown
     from wandb.sdk.internal.datastore import DataStore
     receipt = json.loads((directory/'tracking.json').read_text())
     assert receipt['status'] == 'finished' and receipt['mode'] == 'offline'
     assert phase_identity(cfg).items() <= receipt.items()
+    # The offline SDK can return from finish() before its writer flushes the run file.
+    teardown()
     spool, = directory.glob('wandb/offline-run-*/run-*.wandb')
     assert str(Path(cfg['split_path']).parent).encode() not in spool.read_bytes()
     assert not any((spool.parent/'files').glob('**/*.pth'))

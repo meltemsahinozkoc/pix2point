@@ -1,6 +1,6 @@
 # Surface-normal supervision during fine-tuning
 
-**Decision recorded November 25, 2026.** This is the current specification for the individual Pix2Point course experiment. The internal completion deadline is **December 2, 2026**. The experiment is approved in design and has no measured results yet.
+The final experiment compares three fixed epoch-70 checkpoints on the 68 rooms of S3DIS Area 5. With 51 labeled training rooms and seed 0, scratch, distilled, and distilled with normal supervision reached 36.94%, 42.52%, and 42.68% mIoU.
 
 ## Research question
 
@@ -22,17 +22,17 @@ Both arms use Nick's `distill/model/encoder_last.pth` and `splits/area5-label25-
 
 For each paired training seed, match the semantic head initialization, room and point sampling, augmentations, optimizer, learning-rate schedule, and update budget. Normals are training targets calculated from neighborhoods in the original XYZ of only the labeled training rooms. Match targets to sampled point IDs and transform the axes consistently with spatial augmentation. Mask points with unreliable local planes. For valid points, average `1 - |cos(predicted normal, PCA normal)|`, since the two directions of an unoriented normal are equivalent. If a batch has no valid normals, the normal term contributes zero and semantic training proceeds. Record the target coverage and normal loss alongside the segmentation loss.
 
-## Area 5 evaluation and decisions to lock
+## Area 5 evaluation
 
 - All 68 Area 5 rooms are held out from training, development decisions, and checkpoint choice. The release lists Area 5 in both `val` and `test` for the team's earlier workflows. This experiment uses those rooms only for final evaluation after the protocol and checkpoint identities are fixed. Do not use the old launchers' Area 5 validation or best-checkpoint selection for this pair.
-- Pool the point-level confusion matrix across the 68 rooms, count every original point once, and compute mIoU across the 13 semantic classes and per-class IoU. Report the within-seed mIoU difference in percentage points (normals minus baseline), the individual scores, and room/point coverage. These results will describe this split and label budget.
-- The approved rule compares the epoch-70 last checkpoints. Start with paired seed 0 and add matched seeds if timing permits. Report which pairs finished by the deadline.
+- Pool the point-level confusion matrix across the 68 rooms, count every original point once, and compute mIoU across the 13 semantic classes and per-class IoU. Report the within-seed mIoU difference in percentage points (normals minus baseline), the individual scores, and room/point coverage. The reported comparison uses one seed, split and label budget.
+- The study used the last checkpoint at epoch 70 and one paired training seed, 0.
 
 ## Implementation status
 
 Continuous, unoriented PCA normals are the approved auxiliary target for the primary pair. Both arms train on XYZRGB, update the shared-initialized encoder, and report semantic predictions after dropping the auxiliary head. Curvature remains a possible later study.
 
-The preparation command verified all 51 room arrays against the release. A fixed, training-only check found reliable normals for 6,370 of 6,528 queried points (97.58%). The CUDA smoke used two optimizer updates per arm and matched the starting semantic logits. Synthetic CPU tests cover stop/resume parity, strict semantic reload, and exactly-once full-room coverage. These checks establish readiness for protocol review. The complete 51-room normal cache and Station 5 CPU preflight verified 47,220,248 valid targets out of 48,458,633 original points. All full training and final scores are pending.
+The preparation command verified all 51 room arrays against the release. A fixed, training-only check found reliable normals for 6,370 of 6,528 queried points (97.58%). The CUDA smoke used two optimizer updates per arm and matched the starting semantic logits. Synthetic CPU tests cover stop/resume parity, strict semantic reload, and exactly-once full-room coverage. The complete 51-room normal cache and Station 5 CPU preflight verified 47,220,248 valid targets out of 48,458,633 original points. All three runs finished. Each checkpoint scored 78,649,818 original labeled points.
 
 [Paired trainer](../src/ditr_dgcnn/surface_normal_finetuning.py) | [PCA estimator](../src/ditr_dgcnn/geometry.py) | [Holdout scorer](../src/ditr_dgcnn/score_paired_finetuning.py)
 
@@ -57,7 +57,7 @@ For the primary pair alone, after independently approving the completed `receipt
 
 ### Tracking
 
-The training runner writes local scalar `epochs.jsonl` logs. `python -m ditr_dgcnn.log_paired_finetuning --run ... --output ... --mode offline` exports those scalars to local W&B files for the `idl-team48/mso-final` Forge destination. The online path requires separate infrastructure approval, the confirmed HTTPS SDK origin and entity, authentication, and an existing accessible project. It takes a completed training receipt and publishes only allowlisted scalars and stable run metadata. Live SDK access remains unverified.
+The training runner writes local scalar `epochs.jsonl` logs. `python -m ditr_dgcnn.log_paired_finetuning --run ... --output ... --mode offline` exports those scalars to local W&B files for the `idl-team48/mso-final` Forge destination. The online path requires separate infrastructure approval, the confirmed HTTPS SDK origin and entity, authentication, and an existing accessible project. It takes a completed training receipt and publishes only allowlisted scalars and stable run metadata. The original run verified all 210 epoch records across the three arms.
 
 ### Sequential training and the scratch comparator
 
@@ -90,9 +90,20 @@ python -m ditr_dgcnn.finetuning_queue score \
   --output "$FRESH_SCORE_PATH" --confirm-area5
 ```
 
+### Follow-up experiments
+
+Use the same held-out protocol for the two follow-ups. From the repository root, with the training environment active, run `export PYTHONPATH="$PWD/src"` for the scripts below.
+
+| Question | Entry points | Saved Area 5 mIoU |
+| --- | --- | --- |
+| How does the PCA neighbor cap affect the 51-room normals arm? | `scripts/run_normal_scale_ablation.py` | K16 42.44%, K32 42.68%, K64 42.56% |
+| How does the K32 normals arm change with all 204 labeled training rooms? | `scripts/prepare_full_label_normals.py` and `scripts/run_full_label_normals.py` | 43.72%, with 35,700 updates versus 8,960 at 51 rooms |
+
+The full-label comparison changes both label count and update count.
+
 ### Historical Area 5 result
 
-An earlier cached DGCNN development run reported 44.65482% scratch and 44.23644% distilled mIoU on full-room Area 5. It used 162 training rooms, 42 separate validation rooms, and an encoder distilled on 18 Area 3 rooms. Those scores describe that development run. The release supplies the 199-room encoder and the new 51-room labeled split, with no verified segmentation result on the current fixed-checkpoint protocol. [Original run report](https://github.com/meltemsahinozkoc/pix2point/blob/61549c93147ade16d05cfe6a74d47d35dda501dc/docs/cached_dgcnn_baseline.md#recorded-results)
+An earlier cached DGCNN development run reported 44.65482% scratch and 44.23644% distilled mIoU on full-room Area 5. It used 162 training rooms, 42 separate validation rooms, and an encoder distilled on 18 Area 3 rooms. Those scores describe that development run. The release supplies the 199-room encoder and the new 51-room labeled split, used in the fixed-checkpoint comparison above. [Original run report](https://github.com/meltemsahinozkoc/pix2point/blob/61549c93147ade16d05cfe6a74d47d35dda501dc/docs/cached_dgcnn_baseline.md#recorded-results)
 
 ### Release lineage and earlier validation
 

@@ -24,7 +24,8 @@ def sealed_snapshot(tmp_path):
 
     identity = dict(scope='released_training', code_revision=exporter.PINNED_CODE,
                     settings_sha256=exporter.PINNED_SETTINGS, training_rooms=51,
-                    geometry_sha256=exporter.PINNED_GEOMETRY,
+                    # From the original seed-0 queue receipt.
+                    geometry_sha256='a80f650062ea56dae2d3d8eb37d77d69f5851a7ff0a2638f455548769330ad12',
                     release=dict(split_sha256=exporter.PINNED_SPLIT))
     lineage = dict(identity, module_sha256={'surface_normal_finetuning.py': digest('file')})
     write_json(tmp_path / 'queue-identity.json', dict(identity, queue_code_sha256={'finetuning_queue.py': digest('queue')}))

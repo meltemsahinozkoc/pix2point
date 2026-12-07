@@ -22,7 +22,7 @@ ENTITY, PROJECT = 'idl-team48', 'mso-final'
 PINNED_CODE = 'efa4af17d8f129d756b032c207720303934e4be0'
 PINNED_SETTINGS = 'd5f06baf73a7ba3a193a965350196ecf12e3562b9323a837b9f675cdfa6eba06'
 PINNED_SPLIT = '41f5b76fadd74fc3b2005c4deae4465bc5a8e8eabc565bbaf6b031b895070ada'
-PINNED_GEOMETRY = 'a80f650062ea56dae2d3d8eb37d69f5851a7ff0a2638f455548769330ad12'
+PINNED_GEOMETRY = 'a80f650062ea56dae2d3d8eb37d77d69f5851a7ff0a2638f455548769330ad12'
 COUNTS = ('epoch', 'updates', 'point_rows', 'valid_normal_rows')
 MEASURES = ('segmentation_loss', 'learning_rate', 'seconds')
 
