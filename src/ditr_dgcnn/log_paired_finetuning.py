@@ -1,4 +1,4 @@
-"""Export allowlisted scalar epoch logs for the IDL Team 48 Forge project."""
+"""Export allowlisted scalar epoch logs to the configured W&B project."""
 import argparse
 from contextlib import nullcontext
 from hashlib import sha256
@@ -32,7 +32,7 @@ def main(argv=None):
     parser.add_argument('--run', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--mode', choices=('offline', 'online'), default='offline')
-    parser.add_argument('--authorize-upload', action='store_true', help='Use only after the infrastructure owner approves upload')
+    parser.add_argument('--authorize-upload', action='store_true', help='Allow upload to the confirmed online W&B destination')
     args = parser.parse_args(argv)
     identity = json.loads((args.run / 'run_identity.json').read_text())
     scope = identity['scope']

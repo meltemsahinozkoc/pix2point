@@ -1,7 +1,7 @@
-"""Prepare stable annotation-row arrays compatible with Meltem's S3DIS loader.
+"""Prepare stable annotation-row arrays compatible with the S3DIS loader.
 
-Ordering and label conventions follow pix2point src/data/s3dis.py, branch
-mso-mt at 259b741f3dc628ec3f57980e3d44384c064caebc:
+Ordering and label conventions follow src/data/s3dis.py at commit
+259b741f3dc628ec3f57980e3d44384c064caebc:
 https://github.com/meltemsahinozkoc/pix2point/blob/259b741f3dc628ec3f57980e3d44384c064caebc/src/data/s3dis.py
 """
 from pathlib import Path

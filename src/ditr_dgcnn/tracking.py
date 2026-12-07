@@ -27,14 +27,14 @@ def destination(*, offline=False, environ=None):
         raise ValueError('Official tracking requires a standalone run with explicit config')
     if (url.scheme != 'https' or not url.hostname or url.username or url.password
             or url.path or url.query or url.fragment):
-        raise ValueError('Set WANDB_BASE_URL to the team-confirmed HTTPS SDK origin')
+        raise ValueError('Set WANDB_BASE_URL to the confirmed HTTPS SDK origin')
     entity, project = env.get('WANDB_ENTITY', ''), env.get('WANDB_PROJECT', '')
     if not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', v) for v in (entity, project)):
         raise ValueError('Set WANDB_ENTITY and WANDB_PROJECT to the confirmed destination')
     if not offline and project != FORGE_PROJECT:
-        raise ValueError(f'Official Forge project must be {FORGE_PROJECT}')
+        raise ValueError(f'Online tracking requires WANDB_PROJECT={FORGE_PROJECT}')
     if not offline and env.get('PIX2POINT_WANDB_CONFIRMED') != '1':
-        raise ValueError('Confirm the SDK origin, entity and project with the team and set PIX2POINT_WANDB_CONFIRMED=1')
+        raise ValueError('Confirm the SDK origin, entity and project, then set PIX2POINT_WANDB_CONFIRMED=1')
     return dict(mode=mode, base_url=base, entity=entity, project=project)
 
 
@@ -47,7 +47,7 @@ def verify_existing_project(target):
     api = wandb.Api(overrides={'base_url': target['base_url']}, timeout=15)
     if not any(p.name == target['project'] and p.entity == target['entity']
                for p in api.projects(entity=target['entity'])):
-        raise ValueError('The owner-created mso-final project is missing or inaccessible at the confirmed SDK destination')
+        raise ValueError('The W&B project is missing or inaccessible at the confirmed SDK destination')
 
 
 def phase_identity(cfg):

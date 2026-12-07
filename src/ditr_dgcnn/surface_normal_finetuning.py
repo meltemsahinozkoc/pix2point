@@ -1,4 +1,4 @@
-"""Paired, training-only fine-tuning for the current Pix2Point course experiment."""
+"""Paired, training-only fine-tuning"""
 import argparse
 from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
@@ -52,7 +52,7 @@ class Settings:
     @classmethod
     def parse(cls, document):
         if not isinstance(document, dict) or set(document) != {field.name for field in fields(cls)}:
-            raise ValueError('Every course setting must be supplied explicitly')
+            raise ValueError('Every setting must be supplied explicitly')
         document = dict(document)
         for name, minimum in dict(seed=0, epochs=1, samples_per_room=1, batch_size=1,
                                   points_per_block=NEIGHBORS).items():
@@ -130,7 +130,7 @@ def load_semantic(path, expected_sha256, *, expected_arm=None, expected_lineage=
         raise ValueError('Fixed-last checkpoint digest differs')
     payload = torch.load(BytesIO(data), map_location='cpu', weights_only=True)
     if payload['format'] != FORMAT or payload['arm'] not in ARMS:
-        raise ValueError('Unexpected course checkpoint format or arm')
+        raise ValueError('Unexpected checkpoint format or arm')
     settings = Settings.parse(payload['settings'])
     if ((expected_arm is not None and payload['arm'] != expected_arm)
             or (expected_lineage is not None and payload['lineage'] != expected_lineage)

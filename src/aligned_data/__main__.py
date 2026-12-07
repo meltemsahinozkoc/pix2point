@@ -42,7 +42,7 @@ def main(argv=None):
     verify.add_argument("--cache-root", required=True)
     verify.add_argument("--room-cache", required=True)
     verify.add_argument("--sample-points", type=int, default=128)
-    export = commands.add_parser("export-targets", help="Export sparse NPZ targets for the team loader")
+    export = commands.add_parser("export-targets", help="Export sparse NPZ targets for the load_targets loader")
     export.add_argument("--cache-root", required=True)
     export.add_argument("--room-cache", required=True)
     export.add_argument("--output", required=True)

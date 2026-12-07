@@ -1,4 +1,4 @@
-"""Pointcept registry adapters around the pinned Meltem DGCNN models."""
+"""Pointcept registry adapters around the pinned DGCNN models."""
 import torch
 from torch import nn
 from pointcept.models.builder import MODELS

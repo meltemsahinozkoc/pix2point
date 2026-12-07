@@ -143,7 +143,7 @@ class AlignedTeacherCache:
 
 
 def export_room_targets(cache_root, room_cache, output_path):
-    """Export sparse targets accepted by Meltem's load_targets Dataset helper.
+    """Export sparse targets accepted by the load_targets Dataset helper.
 
     Arrays: point_index int64 (M,), features float16 (M,384), n_points scalar
     int64; area, room and source are scalar strings. A .npz.json sidecar records

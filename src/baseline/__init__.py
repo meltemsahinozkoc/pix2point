@@ -1,1 +1,1 @@
-"""Bounded reproducible scratch baseline using team S3DIS and DGCNN code."""
+"""Bounded, reproducible scratch baseline built on the repository S3DIS and DGCNN code."""

@@ -1,7 +1,7 @@
 """Optional official PT-v3m1 adapter at runtime.DITR_REVISION.
 
 Voxelize by deterministic XYZRGB means, run the actual decoder, gather through
-its original voxel rows and our inverse map to every original sampled point.
+its original voxel rows and the inverse map to every original sampled point.
 """
 import importlib
 import sys

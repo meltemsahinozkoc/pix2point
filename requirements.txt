@@ -6,4 +6,4 @@ plotly
 pytest
 nbconvert
 ipykernel
-torch  # optional: only for s3dis.to_tensors
+torch 

@@ -7,7 +7,7 @@ from .evaluation import confusion_matrix,metrics
 from .final_config import source_path
 
 ROOM = 'Area_1/office_10'
-# Same class-ordered colors as the preserved midterm report script.
+# Same class-ordered colors as scripts/report_distill.py.
 PALETTE=np.array([[230,230,230],[150,110,70],[120,160,220],[250,190,60],[200,90,200],
                  [80,200,200],[220,60,60],[60,160,60],[250,120,20],[150,60,20],
                  [90,60,160],[40,40,40],[170,170,120]],dtype=np.uint8)

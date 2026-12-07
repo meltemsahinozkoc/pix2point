@@ -40,7 +40,7 @@ def load_release(bundle=None):
     data = (Path(bundle).read_bytes() if bundle is not None else subprocess.check_output(
         ['git', 'show', f'{RELEASE_COMMIT}:{RELEASE_PATH}'], cwd=ROOT))
     if sha256(data).hexdigest() != RELEASE_SHA:
-        raise ValueError('Shared release ZIP differs from the pinned artifact')
+        raise ValueError('Release ZIP differs from the pinned artifact')
     with ZipFile(BytesIO(data)) as archive:
         encoder = archive.read(f'{RELEASE_NAME}/distill/model/encoder_last.pth')
         settings = json.loads(archive.read(f'{RELEASE_NAME}/distill/pipeline-settings.json'))
@@ -54,12 +54,12 @@ def load_release(bundle=None):
     if (manifest['protocol']['test_area'] != 5 or manifest['protocol']['label_budget'] != {'percent': 25, 'seed': 0}
             or len(rooms) != 51 or len(groups['train_pool']) != 204 or len(heldout) != 68
             or set(groups['val']) != set(heldout) or any(room.startswith('Area_5/') for room in rooms)):
-        raise ValueError('Shared release no longer identifies the agreed 51-room Area 5 holdout')
+        raise ValueError('Release does not identify the expected 51 training rooms and 68-room Area 5 holdout')
     if (settings['stage'] != 'distill' or settings['official_revision'] != RUNTIME_REVISION
             or settings['settings']['epochs'] != 100 or len(groups['distill_train']) != 199
             or settings['teacher_index_sha256'] != manifest['protocol']['teacher_index_sha256']
             or settings['pretraining_sha256'] != pretraining_sha256(manifest)):
-        raise ValueError('Shared encoder lineage differs from the published distillation run')
+        raise ValueError('Encoder lineage differs from the published distillation run')
     identity = dict(commit=RELEASE_COMMIT, bundle_sha256=RELEASE_SHA, encoder_sha256=ENCODER_SHA,
                     split_sha256=sha256(split_bytes).hexdigest(), labeled_room_sha256=room_hash(rooms),
                     labeled_rooms=len(rooms), heldout_rooms=len(heldout), distill_rooms=199,

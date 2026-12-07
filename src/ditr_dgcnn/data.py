@@ -219,7 +219,7 @@ class _RoomDataset(Dataset):
         if arrays["labels"].dtype.kind not in "iu" or np.any(arrays["labels"] < 0) or np.any(arrays["labels"] >= len(CLASSES)):
             raise ValueError("Room labels must be integer S3DIS class IDs")
         if metadata.get("class_names", CLASSES) != CLASSES:
-            raise ValueError("Room class ordering differs from Meltem S3DIS classes")
+            raise ValueError("Room class ordering differs from the reference S3DIS classes")
         area, name = room_id.split("/")
         room = Room(area, name, arrays["xyz"], arrays["rgb"], arrays["labels"], arrays["instance"],
                     objects=metadata.get("objects", []))
@@ -232,7 +232,7 @@ class _RoomDataset(Dataset):
 
 @DATASETS.register_module()
 class CachedS3DISBlocks(_RoomDataset):
-    """Meltem block sampling followed by dense-cache gather at original row IDs."""
+    """Vendored S3DIS block sampling followed by dense-cache gather at original row IDs."""
 
     def __init__(self, room_cache_root, rooms, split_path, phase="distill", npoints=1024,
                  samples_per_epoch=256, teacher_index=None, teacher_roots=None,

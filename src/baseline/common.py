@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-# Servers without the team NAS mount set PIX2POINT_NAS_ROOT to their dataset store.
+# Hosts without the default dataset mount set PIX2POINT_NAS_ROOT to their dataset store.
 NAS_ROOT = Path(os.environ.get("PIX2POINT_NAS_ROOT") or "/home/nas3/user/wooseok/DB")
 if not NAS_ROOT.is_absolute() or len(NAS_ROOT.parts) < 3:
     raise ValueError(f"PIX2POINT_NAS_ROOT must be an absolute dataset directory, got {str(NAS_ROOT)!r}")
